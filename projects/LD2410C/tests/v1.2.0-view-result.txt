@@ -1,0 +1,1 @@
+PASS: geometry radius, 3 views, drag/reset, distance settings persistence, target flags, out-of-model, no target, stale/disconnected/transport failure; Canvas calls finite.
