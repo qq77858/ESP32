@@ -1,0 +1,7 @@
+PASS: actual Arduino ESP32-S3 compile.
+PASS: application image checksum/hash verified with esptool.
+PASS: image fits 0x140000 OTA partition; merged image rejected by app header validation.
+PASS: merged binary offsets checked against input binaries.
+PASS: browser JavaScript syntax checked with node --check.
+PASS: actual radar parser host tested with supplied 23-byte sample, garbage, malformed footer, resynchronization.
+NOT TESTED: physical flash, STA/AP transition, browser login or HTTP upload against device, rollback on hardware, Windows scripts.

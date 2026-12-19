@@ -1,0 +1,1 @@
+PASS: first setup, AP start throttle, fail threshold, retry interval, cooldown, transient outage, stable close, client grace, busy/manual lock, rollover

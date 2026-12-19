@@ -1,0 +1,10 @@
+build/
+.arduino15/
+.pio/
+*.elf
+*.map
+**/tools/esptool.exe
+**/tools/original-flash.bin
+**/original-flash.bin
+.env
+*.local
