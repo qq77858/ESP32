@@ -1,10 +1,12 @@
 const fs=require('fs'), vm=require('vm'), assert=require('assert/strict');
-const source=fs.readFileSync(require('path').join(__dirname,'../../source/WiFiRepeater/WebUi.cpp'),'utf8');
+const path=require('path');
+const rootSource=path.join(__dirname,'../../source/WiFiRepeater/WebUi.cpp');
+const source=fs.readFileSync(fs.existsSync(rootSource)?rootSource:path.join(__dirname,'../WebUi.cpp'),'utf8');
 const html=source.split('R"WEB(')[1].split(')WEB"')[0];
 const js=html.split('<script>')[1].split('</script>')[0];
 assert(html.includes('lang="zh-CN"'));
 assert(!/<script[^>]+src=|<link[^>]+href=|<iframe/i.test(html));
-const elements=new Map();
+let elements=new Map(),tabs;
 class El {
   constructor(tag){this.tag=tag;this.textContent='';this.value='';this.checked=false;this.disabled=false;this.children=[];this.dataset={};this.handlers={};this.attrs={};this.files=[];this.hidden=false;}
   append(...xs){this.children.push(...xs);}
@@ -16,21 +18,29 @@ class El {
   get childElementCount(){return this.children.length;}
   async event(k,e={}){assert(this.handlers[k], k+' missing');await this.handlers[k]({preventDefault(){},...e});}
 }
+function resetElements(){elements=new Map();
 for(const m of html.matchAll(/\bid="([a-zA-Z][\w-]+)"/g)) {
   assert(!elements.has(m[1]),'duplicate HTML id '+m[1]);
   elements.set(m[1],new El('unknown'));
 }
+tabs=['overview','wifi','ap','security','ota'].map(x=>{let el=elements.get('tab-'+x);el.dataset.panel=x;return el;});
+}
+resetElements();
 const $=id=>{assert(elements.has(id),'Missing HTML id '+id);return elements.get(id);};
-const tabs=['overview','wifi','ap','ota'].map(x=>{let el=$('tab-'+x);el.dataset.panel=x;return el;});
 const malicious='<img src=x onerror=alert(1)>';
-const normal={ap:true,apSsid:'repeater',apIp:'192.168.4.1',apClients:2,lan:true,ssid:malicious,ip:'192.168.0.17',gateway:'192.168.0.1',dns:'192.168.0.1',rssi:-60,naptAvailable:true,naptActive:true,subnetConflict:false,lastError:'',dnsReady:true,leaseRenewRequired:true,storageReady:true};
-let live=normal,requests=[],scans=0,throwStatus=false,lastXhr;
+const normal={ap:true,apSsid:'repeater',apIp:'192.168.4.1',apClients:2,lan:true,ssid:malicious,ip:'192.168.0.17',gateway:'192.168.0.1',dns:'192.168.0.1',rssi:-60,naptAvailable:true,naptActive:true,subnetConflict:false,lastError:'',dnsReady:true,leaseRenewRequired:true,storageReady:true,txPowerRequestedDbm:null,txPowerDbm:20,txPowerError:''};
+let live=normal,requests=[],scans=0,throwStatus=false,lastXhr,passwordMode='ok',reloadCount=0;
 let clientsFixture={available:true,ipAvailable:true,count:2,clients:[{mac:"11:22:33:44:55:66",ip:"192.168.4.8",rssi:-54},{mac:"aa:bb:cc:dd:ee:ff",ip:null,rssi:null}],error:""};
 const document={getElementById:$,createElement:tag=>new El(tag),querySelectorAll:q=>q==='button[data-panel]'?tabs:[]};
 const mockFetch=async(path,opts)=>{
   const body=opts.body?Object.fromEntries(opts.body.entries()):null;
   requests.push({path,headers:opts.headers,method:opts.method,body});
   if(path==='/api/status'&&throwStatus)throw Error('network down');
+  if(path==='/api/admin-password'){
+    if(passwordMode==='transport-lost')throw Error('unknown delivery result');
+    if(passwordMode==='forbidden')return {ok:false,status:403,json:async()=>({ok:false,error:'rejected'})};
+    if(passwordMode==='storage')return {ok:false,status:503,json:async()=>({ok:false,error:'not saved'})};
+  }
   let data={ok:true};
   if(path==='/api/session')data={csrfToken:'sessionToken'};
   if(path==='/api/status')data=live;
@@ -48,8 +58,8 @@ class MockXHR {
   setRequestHeader(k,v){this.headers[k]=v;}
   send(body){this.body=body;}
 }
-const ctx=vm.createContext({document,console,fetch:mockFetch,confirm:()=>true,TextEncoder,URLSearchParams,AbortController,setTimeout,clearTimeout,setInterval:()=>0,FormData:MockFormData,XMLHttpRequest:MockXHR});
-vm.runInContext(js,ctx);
+function newPage(){resetElements();const fresh=vm.createContext({document,console,fetch:mockFetch,confirm:()=>true,TextEncoder,URLSearchParams,AbortController,setTimeout,clearTimeout,setInterval:()=>0,FormData:MockFormData,XMLHttpRequest:MockXHR,location:{reload:()=>{reloadCount++;}}});vm.runInContext(js,fresh);return fresh;}
+let ctx=newPage();
 const flush=()=>new Promise(res=>setImmediate(res));
 (async()=>{
   await flush();await flush();
@@ -60,6 +70,23 @@ const flush=()=>new Promise(res=>setImmediate(res));
   assert.match($('dnsReady').textContent,/已配置并校验/);
   assert.match($('leaseRenewRequired').textContent,/建议终端重连/);
   assert.equal($('storageReady').textContent,'可用');
+  assert.match($('txPowerRequested').textContent,/未设置/);
+  assert.equal($('txPowerCurrent').textContent,'20 dBm');
+  assert.equal($('overviewPower').textContent,'20 dBm');
+  assert.equal($('rssi').textContent,'-60 dBm');
+  live={...normal,txPowerRequestedDbm:20,txPowerDbm:18,txPowerError:'driver_limited'};
+  await vm.runInContext('refreshStatus()',ctx);
+  assert.equal($('txPowerRequested').textContent,'20 dBm');
+  assert.equal($('txPowerCurrent').textContent,'18 dBm');
+  assert.match($('txPowerMessage').textContent,/低于请求值/);
+  live={...normal,txPowerRequestedDbm:18,txPowerDbm:null,txPowerError:'driver_read_failed'};
+  await vm.runInContext('refreshStatus()',ctx);assert.equal($('txPowerCurrent').textContent,'未取得');
+  assert.match($('txPowerMessage').textContent,/读取失败，不能确认/);
+  $('powerChoice').value='30';await $('txPowerForm').event('submit');assert(!requests.some(r=>r.path==='/api/tx-power'));
+  $('powerChoice').value='15';await $('txPowerForm').event('submit');
+  const tx=requests.find(r=>r.path==='/api/tx-power');assert.equal(tx.headers['X-CSRF-Token'],'sessionToken');
+  assert.equal(tx.method,'POST');assert.deepEqual(tx.body,{dbm:'15'});
+  assert.match($('notice').textContent,/功率请求已保存/);
   assert.equal($('clientList').children.length,2);
   assert.equal($('clientList').children[0].children[0].children[0].textContent,'11:22:33:44:55:66');
   assert.equal($('clientList').children[0].children[0].children[1].textContent,'IP：192.168.4.8 · RSSI：-54 dBm');
@@ -103,5 +130,35 @@ const flush=()=>new Promise(res=>setImmediate(res));
   lastXhr.upload.onprogress({lengthComputable:true,loaded:60,total:100});assert.equal($('otaProgress').value,60);
   lastXhr.upload.onload();assert.match($('otaResult').textContent,/等待设备校验/);
   lastXhr.onerror();assert.match($('otaResult').textContent,/结果未知/);assert.equal($('upload').disabled,true);
-  console.log('PASS web UI VM: live status, DHCP/DNS/NVS flags, real client records and unavailable IP, NAT unavailable/conflict/offline, text-only SSID, scan guard, form validation, authenticated POST, firmware size/field/token, OTA progress/uncertainty');
+  // Independent page lifetime after OTA; password current/repeat validation, failure, success and ambiguous outcomes.
+  ctx=newPage();await flush();await flush();
+  const fill=(current,replacement,repeat)=>{$('adminCurrent').value=current;$('adminReplacement').value=replacement;$('adminRepeat').value=repeat;};
+  fill('old_dummy','new_dummy','wrong_dummy');
+  const countAdmin=()=>requests.filter(r=>r.path==='/api/admin-password').length;
+  const before=countAdmin();await $('adminForm').event('submit');assert.equal(countAdmin(),before);
+  assert.equal($('adminRepeat').value,'');
+  fill('old_dummy','bad"dummy','bad"dummy');await $('adminForm').event('submit');assert.equal(countAdmin(),before);
+  passwordMode='forbidden';fill('old_dummy','new_dummy','new_dummy');await $('adminForm').event('submit');
+  assert.equal(countAdmin(),before+1);assert.match($('notice').textContent,/校验未通过/);assert.equal($('adminCurrent').value,'');
+  assert.equal($('adminReplacement').value,'');assert.equal($('saveAdminPassword').disabled,false);
+  passwordMode='ok';fill('old_dummy','new_dummy','new_dummy');await $('adminForm').event('submit');
+  const req=requests.filter(r=>r.path==='/api/admin-password').at(-1);
+  assert.deepEqual(req.body,{current:'old_dummy',replacement:'new_dummy'});
+  assert.equal(req.headers['X-CSRF-Token'],'sessionToken');assert.equal(req.method,'POST');
+  assert.equal($('reauthPanel').hidden,false);assert.equal($('adminForm').hidden,true);assert.equal($('adminCurrent').value,'');
+  assert.equal($('adminReplacement').value,'');assert.equal($('adminRepeat').value,'');
+  assert.equal($('saveTxPower').disabled,true);assert.equal($('saveAdminPassword').disabled,true);
+  assert.equal($('upload').disabled,true);assert.equal(vm.runInContext('state.token',ctx),'');
+  assert.match($('reauthMessage').textContent,/密码已修改/);
+  assert.equal($('reauthMessage').textContent.includes('new_dummy'),false);
+  const reqsAfter=requests.length;await vm.runInContext('refreshStatus()',ctx);assert.equal(requests.length,reqsAfter);
+  await $('reauth').event('click');assert.equal(reloadCount,1);
+  ctx=newPage();await flush();await flush();passwordMode='transport-lost';
+  fill('old_dummy','new_dummy','new_dummy');await $('adminForm').event('submit');
+  assert.match($('reauthMessage').textContent,/结果不能确认/);assert.equal(vm.runInContext('state.token',ctx),'');
+  assert.equal($('saveAdminPassword').disabled,true);assert.equal($('adminReplacement').value,'');
+  ctx=newPage();await flush();await flush();passwordMode='storage';
+  fill('old_dummy','new_dummy','new_dummy');await $('adminForm').event('submit');
+  assert.match($('reauthMessage').textContent,/暂未确认密码保存/);assert.equal(vm.runInContext('state.token',ctx),'');
+  console.log('PASS web UI VM: live status, DHCP/DNS/NVS flags, real client records and unavailable IP, NAT unavailable/conflict/offline, power limits/status, admin password form/reauth/unknown outcome, text-only SSID, scan guard, form validation, authenticated POST, firmware size/field/token, OTA progress/uncertainty');
 })().catch(e=>{console.error(e);process.exitCode=1;});

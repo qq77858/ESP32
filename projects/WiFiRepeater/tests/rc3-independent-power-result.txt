@@ -1,0 +1,1 @@
+PASS: four exact quarter-dBm options; 297 rejected values; 11->20 independent; matched/driver-limited/above-requested/no readback cases tested. Not RF measurement.

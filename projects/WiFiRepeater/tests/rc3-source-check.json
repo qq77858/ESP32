@@ -1,0 +1,69 @@
+{
+  "status": "CHECKS_PASSED_WITH_EXPLICIT_UNTESTED_SCOPE",
+  "checks": [
+    {
+      "check": "synthetic_parser_selftest",
+      "status": "PASS",
+      "details": {
+        "synthetic_positive": 3,
+        "synthetic_negative": 10,
+        "scope": "host parser self-tests only; no firmware executable/tested"
+      }
+    },
+    {
+      "check": "static_source_contracts",
+      "status": "PASS",
+      "details": {
+        "napt_api_mentioned": true,
+        "napt_build_gate_mentioned": true,
+        "source_files": 12,
+        "management_routes_checked": 11
+      }
+    },
+    {
+      "check": "baseline_partition_csv",
+      "status": "PASS",
+      "details": {
+        "entries": 6
+      }
+    },
+    {
+      "check": "actual_partition_binary",
+      "status": "NOT_RUN",
+      "reason": "input absent",
+      "required": false
+    },
+    {
+      "check": "actual_ota_image",
+      "status": "NOT_RUN",
+      "reason": "input absent",
+      "required": false
+    },
+    {
+      "check": "actual_factory_layout",
+      "status": "NOT_RUN",
+      "reason": "input absent",
+      "required": false
+    },
+    {
+      "check": "native_esp32_compile",
+      "status": "NOT_RUN",
+      "reason": "run the actual Arduino CLI build and retain compiler logs separately"
+    },
+    {
+      "check": "esp32_wifi_napt",
+      "status": "NOT_RUN",
+      "reason": "requires physical ESP32-S3 plus controlled AP/client"
+    },
+    {
+      "check": "esp32_web_ota",
+      "status": "NOT_RUN",
+      "reason": "requires controlled device and power-cycle tests"
+    },
+    {
+      "check": "browser_rendering",
+      "status": "NOT_RUN",
+      "reason": "requires actual firmware UI/browser test"
+    }
+  ]
+}

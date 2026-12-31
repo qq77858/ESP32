@@ -15,6 +15,8 @@ public:
   bool upsertProfile(const String& ssid,const String& password);
   bool removeProfile(const String& ssid);
   bool setAp(const String& ssid,const String& password);
+  bool setTxPower(int dbm);
+  bool apConfigStored() const { return storageReady_; }
   String apSsid();
   bool naptActive();
 private:
@@ -23,6 +25,15 @@ private:
   struct Config { uint32_t magic; uint8_t count; char apSsid[33]; char apPassword[64]; Profile profiles[kProfiles]; };
   Config cfg_{};
   Preferences prefs_;
+  int txPowerRequestedDbm_=-1;
+  bool txPowerPending_=false, txCountryKnown_=false;
+  char txCountry_[3]{};
+  uint8_t txCountryStart_=0,txCountryChannels_=0;
+  int txCountryPolicy_=-1;
+  uint32_t txPowerPollAt_=0,txPowerRetryAt_=0;
+  String txPowerError_;
+  void scheduleTxPower(uint32_t);
+  void tickTxPower(uint32_t);
   bool storageReady_=false, apStarted_=false, apPending_=false, profilesPending_=false;
   bool connecting_=false, hadLan_=false, nat_=false, natUnknown_=false, conflict_=false, dnsReady_=false;
   bool scanned_=false, scanning_=false, leaseRenew_=false;

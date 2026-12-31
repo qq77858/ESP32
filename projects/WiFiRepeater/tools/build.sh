@@ -10,7 +10,7 @@ CORE_VERSION=3.1.3
 CLI_VERSION=1.1.1
 ESPTOOL_PACKAGE=4.9.dev3
 ESPTOOL_RUNTIME_VERSION=4.8.1
-FQBN='esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashSize=4M,FlashMode=dio,PSRAM=disabled,PartitionScheme=default'
+FQBN='esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashSize=4M,FlashMode=dio,PSRAM=disabled,PartitionScheme=default,DebugLevel=none'
 [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "Invalid VERSION" >&2; exit 1; }
 CLI="${ARDUINO_CLI:-arduino-cli}"
 CLI_CONFIG="${ARDUINO_CLI_CONFIG:-}"

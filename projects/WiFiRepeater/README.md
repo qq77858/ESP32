@@ -49,3 +49,7 @@ VERSION=v1.0.0-rc1 OUT_DIR="$PWD/build-output/v1.0.0-rc1" bash tools/build.sh
 ### RC2（个性化凭据支持）
 
 RC2 添加一次性私有初始密码配置，普通版本仍无固定公开口令；个性化输入及镜像不纳入公开 Git 版本产物。后续普通 RC2 固件优先读取已存的自定义凭据，原雷达命名空间只读。凭据与最多 16 个部署回执存于单条 NVS 记录，已用的回执不重复设置。擦除 NVS、恢复较早 NVS 备份或降级到 RC1/旧雷达固件后，不保证保留个性化密码及回执。详见 `docs/PRIVATE-PROVISIONING.md`。
+
+### RC3（管理功能增量）
+
+增加 11/15/18/20 dBm 发射功率上限配置及驱动实际读回、管理页自主修改管理员密码。保留 AP 密码独立、Web OTA 和原双 OTA 分区。详见 `docs/RC3-POWER-AND-ADMIN.md`。跨原固件 OTA、TX 功率实测及 NVS 掉电状态仍需实体设备验收。

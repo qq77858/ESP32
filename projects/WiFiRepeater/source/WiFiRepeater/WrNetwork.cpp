@@ -1,4 +1,5 @@
 #include "WrNetwork.h"
+#include "TxPowerPolicy.h"
 #include <esp_arduino_version.h>
 #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3,1,3)
 #include <esp_wifi_ap_get_sta_list.h>
@@ -109,6 +110,12 @@ bool Network::begin(const String& defaultApPassword){
     }
     if(!save(cfg_))storageReady_=false;
   }else error_="storage_error";
+  txPowerRequestedDbm_=-1;txPowerPending_=false;txCountryKnown_=false;
+  if(storageReady_&&prefs_.isKey("txdbm")){
+    int saved=prefs_.getUChar("txdbm",0);
+    if(validTxPowerDbm(saved))txPowerRequestedDbm_=saved;
+    else txPowerError_="invalid_saved_tx_power";
+  }else if(!storageReady_)txPowerError_="storage_unavailable";
   WiFi.persistent(false);WiFi.setAutoReconnect(false);
   uint32_t now=millis();retryAt_=now;apRetryAt_=now;routeRetryAt_=now;
   bool started=startAp();
@@ -128,7 +135,7 @@ bool Network::startAp(){
   if(!WiFi.mode(WIFI_AP_STA)||!WiFi.softAP(cfg_.apSsid,cfg_.apPassword,1,false,4)||!configureApIp(apIp_)){
     apStarted_=false;stopStation();WiFi.mode(WIFI_STA);error_="ap_start_failed";return false;
   }
-  apStarted_=true;routeRetryAt_=millis();return true;
+  apStarted_=true;routeRetryAt_=millis();scheduleTxPower(millis());return true;
 }
 
 bool Network::connected(){return WiFi.status()==WL_CONNECTED&&nonzero(WiFi.localIP());}
@@ -139,8 +146,10 @@ bool Network::disableNat(){
   nat_=false;natUnknown_=false;return true;
 }
 void Network::stopStation(){
+  const bool txTransition=connecting_||hadLan_||nat_||natUnknown_;
   disableNat();WiFi.disconnect(false,false);connecting_=false;hadLan_=false;dnsReady_=false;
   lastIp_=ZERO;lastMask_=ZERO;lastGateway_=ZERO;lastDns_=ZERO;
+  if(txTransition)scheduleTxPower(millis());
 }
 void Network::startStation(uint32_t n){
   if(!cfg_.count||!apStarted_||WR_UNSAFE_FORWARD)return;
@@ -150,7 +159,7 @@ void Network::startStation(uint32_t n){
 #endif
   if(cursor_>=cfg_.count)cursor_=0;
   WiFi.begin(cfg_.profiles[cursor_].ssid,cfg_.profiles[cursor_].password);
-  connecting_=true;startedAt_=n;error_="connecting";
+  connecting_=true;startedAt_=n;error_="connecting";scheduleTxPower(n);
 }
 void Network::retryStation(uint32_t n,const char* reason){
   stopStation();error_=reason;
@@ -184,6 +193,7 @@ void Network::tick(){
   if(apPending_&&due(now,apDue_)&&!scanning_){apPending_=false;apRetryAt_=now;if(!startAp())apRetryAt_=now+5000;return;}
   if(!apStarted_&&due(now,apRetryAt_)){apRetryAt_=now+5000;if(!startAp())return;}
   if(!apStarted_)return;
+  tickTxPower(now);
   if(profilesPending_&&due(now,profilesDue_)&&!scanning_){
     profilesPending_=false;stopStation();cursor_=0;failures_=0;retryAt_=now+300;
     if(!cfg_.count)error_="no_upstream_profile";
@@ -196,6 +206,7 @@ void Network::tick(){
     IPAddress ip=WiFi.localIP(),mask=WiFi.subnetMask(),gw=WiFi.gatewayIP(),dns=WiFi.dnsIP(0);
     if(!nonzero(dns))dns=WiFi.dnsIP(1);
     bool changed=!hadLan_||ip!=lastIp_||mask!=lastMask_||gw!=lastGateway_||dns!=lastDns_;
+    if(!hadLan_)scheduleTxPower(now);
     hadLan_=true;
     if(changed){
       if(!disableNat()){retryStation(now,"napt_disable_failed");return;}
@@ -289,6 +300,57 @@ bool Network::setAp(const String& ssid,const String& password){
   if(!save(next))return false;
   apPending_=true;apDue_=millis()+1200;return true;
 }
+
+bool Network::setTxPower(int dbm){
+  if(!validTxPowerDbm(dbm)){txPowerError_="invalid_tx_power";return false;}
+  if(!storageReady_){txPowerError_="storage_unavailable";return false;}
+  uint8_t v=static_cast<uint8_t>(dbm);
+  if(prefs_.getUChar("txdbm",0)!=v){
+    if(prefs_.putUChar("txdbm",v)!=sizeof v||prefs_.getUChar("txdbm",0)!=v){txPowerError_="storage_error";return false;}
+  }
+  txPowerRequestedDbm_=dbm;scheduleTxPower(millis());return true;
+}
+void Network::scheduleTxPower(uint32_t n){
+  if(!validTxPowerDbm(txPowerRequestedDbm_))return;
+  txPowerPending_=true;txPowerPollAt_=n;txPowerRetryAt_=n;txPowerError_="pending_apply";
+}
+void Network::tickTxPower(uint32_t n){
+  if(!validTxPowerDbm(txPowerRequestedDbm_)||!due(n,txPowerPollAt_))return;
+  txPowerPollAt_=n+2000;
+  wifi_country_t country{};
+  if(esp_wifi_get_country(&country)!=ESP_OK){
+    txPowerError_="country_read_failed";txPowerPending_=true;
+    if(due(n,txPowerRetryAt_))txPowerRetryAt_=n+10000;
+    return;
+  }
+  bool regionChanged=txCountryKnown_&&(memcmp(txCountry_,country.cc,3)!=0||txCountryStart_!=country.schan||txCountryChannels_!=country.nchan||txCountryPolicy_!=int(country.policy));
+  // country.max_tx_power is mutable through set_max_tx_power; NOT an independent limit.
+  memcpy(txCountry_,country.cc,3);txCountryStart_=country.schan;txCountryChannels_=country.nchan;txCountryPolicy_=int(country.policy);txCountryKnown_=true;
+  if(regionChanged){txPowerPending_=true;txPowerRetryAt_=n;txPowerError_="pending_apply";}
+  int8_t raw=0;bool ok=esp_wifi_get_max_tx_power(&raw)==ESP_OK;
+  TxPowerReadback observed=classifyTxPowerReadback(txPowerRequestedDbm_,ok,raw);
+  if(observed==TxPowerReadback::Unavailable){
+    txPowerError_="driver_read_failed";txPowerPending_=true;
+    if(due(n,txPowerRetryAt_))txPowerRetryAt_=n+10000;
+    return;
+  }
+  if(!txPowerPending_){
+    if(observed==TxPowerReadback::Matched){txPowerError_="";return;}
+    if(observed==TxPowerReadback::DriverLimited){txPowerError_="driver_limited";return;}
+    txPowerPending_=true;txPowerRetryAt_=n;txPowerError_="above_requested";
+  }
+  if(!due(n,txPowerRetryAt_))return;
+  if(observed==TxPowerReadback::Matched){txPowerPending_=false;txPowerError_="";return;}
+  // Request the supported driver ceiling; never change country code/policy/PHY settings.
+  if(esp_wifi_set_max_tx_power(txPowerQuarterDbm(txPowerRequestedDbm_))!=ESP_OK){
+    txPowerError_="driver_set_failed";txPowerRetryAt_=n+10000;return;
+  }
+  ok=esp_wifi_get_max_tx_power(&raw)==ESP_OK;
+  observed=classifyTxPowerReadback(txPowerRequestedDbm_,ok,raw);
+  if(observed==TxPowerReadback::Matched){txPowerPending_=false;txPowerError_="";}
+  else if(observed==TxPowerReadback::DriverLimited){txPowerPending_=false;txPowerError_="driver_limited";}
+  else {txPowerError_=observed==TxPowerReadback::AboveRequested?"above_requested":"driver_read_failed";txPowerRetryAt_=n+10000;}
+}
 String Network::apSsid(){return apStarted_?WiFi.softAPSSID():String(cfg_.apSsid);}
 bool Network::naptActive(){return nat_&&apStarted_&&connected();}
 String Network::statusJson(){
@@ -304,6 +366,12 @@ String Network::statusJson(){
   s+=",\"naptAvailable\":";s+=jb(WR_NAPT);s+=",\"naptActive\":";s+=jb(naptActive());
   s+=",\"subnetConflict\":";s+=jb(conflict_);s+=",\"dnsReady\":";s+=jb(dnsReady_&&lan);
   s+=",\"leaseRenewRequired\":";s+=jb(leaseRenew_);s+=",\"storageReady\":";s+=jb(storageReady_);
+  int8_t rawTx=0;bool txRead=esp_wifi_get_max_tx_power(&rawTx)==ESP_OK&&validTxPowerReadbackQuarter(rawTx);
+  s+=",\"txPowerRequestedDbm\":";s+=validTxPowerDbm(txPowerRequestedDbm_)?String(txPowerRequestedDbm_):String("null");
+  s+=",\"txPowerDbm\":";s+=txRead?String(float(rawTx)/4.0f,2):String("null");
+  String txErr=txPowerError_;
+  if(!txRead&&txErr.length()==0)txErr="driver_read_failed";
+  s+=",\"txPowerError\":";s+=quoted(txErr);
   s+=",\"lastError\":";s+=quoted(error_);s+='}';return s;
 }
 

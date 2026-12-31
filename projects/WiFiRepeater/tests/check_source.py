@@ -137,6 +137,7 @@ def source_contracts(root):
                    p.suffix.lower() in {".h",".hpp",".ino",".cpp",".c",".html",".js"} and
                    not any(part in {"build",".git","releases","test","tests"} for part in p.relative_to(root).parts))
     require(files,"no source files found")
+    require(not any(p.name=="PrivateProvisioning.h" for p in files), "Refusing to inspect private provisioning source")
     text="\n".join(p.read_text(encoding="utf-8") for p in files)
     require(re.search(r"\bvoid\s+setup\s*\(",text), "setup() missing")
     require(re.search(r"\bvoid\s+loop\s*\(",text), "loop() missing")
@@ -163,9 +164,9 @@ def source_contracts(root):
     require(web and ota and sec, "expected WebUi/Ota/Security modules missing")
     routes = list(re.finditer(r'server\.on\s*\(\s*"([^"]+)"\s*,\s*HTTP_(GET|POST)\s*,[^\n]*\{([^}]*?)(?=\n)', web))
     expected = {("GET","/"),("GET","/api/session"),("GET","/api/status"),("GET","/api/profiles"),
-                ("GET","/api/scan"),("GET","/api/clients"),("POST","/api/profiles"),("POST","/api/profiles/remove"),("POST","/api/ap")}
+                ("GET","/api/scan"),("GET","/api/clients"),("POST","/api/profiles"),("POST","/api/profiles/remove"),("POST","/api/ap"),("POST","/api/tx-power"),("POST","/api/admin-password")}
     found = {(m.group(2),m.group(1)) for m in routes}
-    require(found == expected, "unexpected/missing registered management routes")
+    require(found == expected and len(routes)==len(expected), "unexpected/missing/duplicate registered management routes")
     for route in routes:
         method, path = route.group(2), route.group(1)
         tail = web[route.end():].lstrip()
@@ -178,6 +179,19 @@ def source_contracts(root):
     require('security_->require(server, true)' in ota, "OTA finish mutation gate missing")
     require('bootloader_random_enable()' in sec and 'bootloader_random_disable()' in sec,
             "early-boot strong entropy source not enabled")
+    # RC3 boundary markers: power ceiling uses driver API; account change
+    # retains one-record provisioning model and re-auth gate. These do not
+    # establish measured RF, regulatory compliance, or actual NVS persistence.
+    require("esp_wifi_set_max_tx_power" in text and "esp_wifi_get_max_tx_power" in text,
+            "radio max-power set/readback interface missing")
+    require(not re.search(r'\besp_wifi_set_country(?:_code)?\s*\(',text),
+            "country setting must not be modified by repeater")
+    require(re.search(r'exactArgument\s*\(\s*server\s*,\s*"dbm"',web),
+            "strict transmit-power mutation argument missing")
+    require(re.search(r'exactArgument\s*\(\s*server\s*,\s*"current"',web)
+            and re.search(r'exactArgument\s*\(\s*server\s*,\s*"replacement"',web),
+            "strict current/replacement password arguments missing")
+    require("admin_v2" in sec and "nvs_commit" in sec, "atomic admin record commit missing")
     # Presence checks do NOT prove every route authenticated or live NAT.
     markers = {"napt_api_mentioned":bool(re.search(r'ip_napt_enable|esp_netif_napt_enable|enableNAPT',text)),
                "napt_build_gate_mentioned":bool(re.search(r'IP_NAPT|CONFIG_LWIP_IPV4_NAPT',text)),

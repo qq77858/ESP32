@@ -4,6 +4,9 @@
 #include <nvs_flash.h>
 #include <esp_random.h>
 #include <bootloader_random.h>
+#include <esp_wifi.h>
+#include <cstring>
+#include <utility>
 
 // A personalized build supplies an ignored header in its PRIVATE sketch copy.
 // A public/generic build contains neither macro nor any preset password.
@@ -60,14 +63,7 @@ bool saveAndVerify(nvs_handle_t handle, const char* key, const std::string& valu
   return readString(handle, key, actual, maxLen) == ReadResult::Found && actual == value;
 }
 
-String randomHex128() {
-  uint8_t bytes[16];
-  // Security.begin() is an early-boot operation before ANY Wi-Fi, Bluetooth,
-  // or ADC initialization. Espressif requires explicit RF-off entropy before
-  // using the HWRNG in this mode and disabling it before starting RF/ADC.
-  bootloader_random_enable();
-  esp_fill_random(bytes, sizeof(bytes));
-  bootloader_random_disable();
+String hex128(const uint8_t (&bytes)[16]) {
   static const char hexDigits[] = "0123456789abcdef";
   char out[33];
   for (size_t i = 0; i < sizeof(bytes); ++i) {
@@ -76,6 +72,44 @@ String randomHex128() {
   }
   out[32] = 0;
   return String(out);
+}
+
+String randomHex128() {
+  uint8_t bytes[16];
+  // Security.begin() is an early-boot operation before ANY Wi-Fi, Bluetooth,
+  // or ADC initialization. Espressif requires explicit RF-off entropy before
+  // using the HWRNG in this mode and disabling it before starting RF/ADC.
+  bootloader_random_enable();
+  esp_fill_random(bytes, sizeof(bytes));
+  bootloader_random_disable();
+  return hex128(bytes);
+}
+
+String randomHex128Live() {
+  // Never toggle bootloader SAR ADC entropy while the Wi-Fi RF subsystem is
+  // active. This API is used in the synchronous Wi-Fi WebServer loop.
+  wifi_mode_t mode = WIFI_MODE_NULL;
+  uint8_t channel = 0;
+  wifi_second_chan_t secondary = WIFI_SECOND_CHAN_NONE;
+  if (esp_wifi_get_mode(&mode) != ESP_OK || mode == WIFI_MODE_NULL ||
+      esp_wifi_get_channel(&channel, &secondary) != ESP_OK || channel == 0)
+    return String();
+  uint8_t bytes[16];
+  esp_fill_random(bytes, sizeof(bytes)); // RF enables the hardware entropy source
+  return hex128(bytes);
+}
+
+bool passwordEqual(const String& lhs, const String& rhs) {
+  const size_t aLen = lhs.length(), bLen = rhs.length();
+  if (aLen > 63 || bLen > 63) return false;
+  uint8_t a[63] = {}, b[63] = {};
+  if (aLen) memcpy(a, lhs.c_str(), aLen);
+  if (bLen) memcpy(b, rhs.c_str(), bLen);
+  // Compare all 63 possible positions instead of a password-dependent prefix.
+  // Length and content contribute to the same final difference.
+  volatile unsigned diff = unsigned(aLen ^ bLen);
+  for (size_t i = 0; i < sizeof(a); ++i) diff |= unsigned(a[i] ^ b[i]);
+  return diff == 0;
 }
 
 void securityHeaders(WebServer& server) {
@@ -88,6 +122,7 @@ void securityHeaders(WebServer& server) {
 bool Security::begin() {
   ready_ = false;
   generated_ = false;
+  recordPresent_ = false;
   password_ = "";
   csrf_ = "";
 
@@ -101,6 +136,7 @@ bool Security::begin() {
   if (readRecord == ReadResult::Error ||
       (readRecord == ReadResult::Found && !provisioning::decode(encoded, record)))
     return false; // fail closed; never replace an unreadable custom credential
+  recordPresent_ = readRecord == ReadResult::Found;
 
 #if defined(WR_INITIAL_ADMIN_PASSWORD) && defined(WR_PROVISION_ID)
   // Use explicit sizes so accidental embedded NUL in a C literal is rejected.
@@ -122,6 +158,7 @@ bool Security::begin() {
     return false; // invalid private input or full receipt history
   }
   password_ = String(record.password.c_str());
+  recordPresent_ = true;
 #else
   if (readRecord == ReadResult::Found) {
     // Prior custom provisioning takes precedence over an old radar credential.
@@ -167,6 +204,67 @@ bool Security::begin() {
            provisioning::lowercaseHex(std::string(csrf_.c_str(), csrf_.length()), 32);
 
   return ready_;
+}
+
+PasswordChangeResult Security::failStorage() {
+  // A failed commit/read-back may have applied the new NVS value; using the
+  // stale runtime credential after that is unsafe. Refuse all web auth until
+  // reboot reopens and validates the actual stored state.
+  ready_ = false;
+  password_ = "";
+  csrf_ = "";
+  return PasswordChangeResult::STORAGE;
+}
+
+PasswordChangeResult Security::changePassword(
+    const String& current, const String& replacement) {
+  if (!ready_) return PasswordChangeResult::NOT_READY;
+  if (!passwordEqual(current, password_)) return PasswordChangeResult::AUTH_FAILED;
+  if (!provisioning::validPassword(std::string(replacement.c_str(), replacement.length())) ||
+      passwordEqual(replacement, password_))
+    return PasswordChangeResult::INVALID;
+
+  // Allocate/validate the candidate and fresh session capability BEFORE making
+  // any durable change. A repeated RNG result is treated as unavailable.
+  String candidate(replacement);
+  String token = randomHex128Live();
+  if (!passwordEqual(candidate, replacement) ||
+      !provisioning::lowercaseHex(std::string(token.c_str(), token.length()), 32) ||
+      token.equalsConstantTime(csrf_))
+    return PasswordChangeResult::NOT_READY;
+
+  ScopedNvs prefs(SECURITY_NAMESPACE, NVS_READWRITE);
+  if (prefs.err != ESP_OK) return failStorage();
+  provisioning::Record record;
+  std::string encoded;
+  const ReadResult readRecord = readString(
+      prefs.handle, ADMIN_RECORD_KEY, encoded, provisioning::MAX_RECORD_LEN);
+  if (readRecord == ReadResult::Error ||
+      (recordPresent_ != (readRecord == ReadResult::Found)))
+    return failStorage();
+  if (readRecord == ReadResult::Found) {
+    if (!provisioning::decode(encoded, record) ||
+        !passwordEqual(String(record.password.c_str()), password_))
+      return failStorage();
+  } else {
+    // Upgrade a no-record legacy/random credential; no receipts exist yet.
+    // Never write the old credential key or the radar namespace.
+    record.password.assign(password_.c_str(), password_.length());
+  }
+  const std::string newPassword(candidate.c_str(), candidate.length());
+  if (!provisioning::replacePassword(record, newPassword) ||
+      !provisioning::encode(record, encoded) ||
+      !saveAndVerify(prefs.handle, ADMIN_RECORD_KEY, encoded, provisioning::MAX_RECORD_LEN))
+    return failStorage();
+
+  // Commit succeeded and exact NVS record was read back. Revoke the old Basic
+  // credentials and CSRF capability before the HTTP handler sends its reply.
+  password_ = std::move(candidate);
+  csrf_ = std::move(token);
+  recordPresent_ = true;
+  if (!passwordEqual(password_, replacement) || csrf_.length() != 32)
+    return failStorage();
+  return PasswordChangeResult::OK;
 }
 
 bool Security::authorized(WebServer& server) const {

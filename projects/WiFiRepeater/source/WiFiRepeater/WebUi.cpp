@@ -24,9 +24,9 @@ h1{font-size:clamp(22px,4vw,30px);line-height:1.25;font-weight:700;letter-spacin
 nav{display:flex;gap:6px;border-bottom:1px solid #d7e2eb;overflow:auto;margin-bottom:18px;scrollbar-width:thin}
 nav button{flex:1;white-space:nowrap;background:transparent;color:#4d6275;border:0;border-radius:9px 9px 0 0;padding:12px 10px;min-height:45px}
 nav button[aria-selected=true]{background:#e2f0fa;box-shadow:inset 0 -3px #1368a8;color:#0c4d82}
-button,input{font:inherit}button{border:1px solid #ccd9e5;border-radius:8px;padding:10px 13px;background:#fff;color:#153855;font-weight:600;cursor:pointer;min-height:44px}
+button,input,select{font:inherit}button{border:1px solid #ccd9e5;border-radius:8px;padding:10px 13px;background:#fff;color:#153855;font-weight:600;cursor:pointer;min-height:44px}
 button.primary{background:#1368a8;color:#fff;border-color:#1368a8}button.secondary{color:#0d5790}
-button.danger{color:#ad3535;border-color:#e8bec0}button:disabled{opacity:.5;cursor:not-allowed}button:focus-visible,input:focus-visible{outline:3px solid #8fc6ed;outline-offset:2px}
+button.danger{color:#ad3535;border-color:#e8bec0}button:disabled{opacity:.5;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #8fc6ed;outline-offset:2px}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.card{background:#fff;border:1px solid #dbe4eb;border-radius:13px;padding:18px 20px;min-width:0}.full{grid-column:1/-1}
 .kicker{color:#51667b;font-size:13px;font-weight:650}.value{font-size:25px;font-weight:700;margin-top:7px;overflow-wrap:anywhere}
 .detail{color:#53677a;margin-top:5px;font-size:14px;overflow-wrap:anywhere}.card h2{font-size:18px;margin-bottom:12px}.card h3{font-size:15px;margin-bottom:8px}
@@ -36,7 +36,7 @@ button.danger{color:#ad3535;border-color:#e8bec0}button:disabled{opacity:.5;curs
 .status{padding:12px 14px;border-radius:9px;background:#edf5fc;border:1px solid #c7ddec;margin:0 0 15px;color:#254967;overflow-wrap:anywhere;white-space:pre-line}
 .status.error{background:#fff0f0;border-color:#e9baba;color:#942d35}.status.ok{background:#e8f7ef;border-color:#bedfca;color:#20623e}
 form label{display:block;font-weight:600;margin-top:12px;color:#314b62}
-input[type=text],input[type=password],input[type=file]{display:block;width:100%;margin-top:5px;border:1px solid #b9cbd9;padding:11px 12px;border-radius:8px;background:#fff;min-height:44px}
+input[type=text],input[type=password],input[type=file],select{display:block;width:100%;margin-top:5px;border:1px solid #b9cbd9;padding:11px 12px;border-radius:8px;background:#fff;min-height:44px}
 input[type=checkbox]{width:18px;height:18px;margin-right:6px;vertical-align:middle}
 form .actions{margin-top:18px;display:flex;gap:9px;flex-wrap:wrap}.small{font-size:13px;color:#627588;margin-top:9px;overflow-wrap:anywhere}
 .stack{list-style:none;padding:0;margin:8px 0;display:grid;gap:8px}.stack li{display:flex;gap:12px;justify-content:space-between;align-items:center;border-top:1px solid #e4ebf0;padding:11px 0}
@@ -55,6 +55,7 @@ progress{width:100%;height:14px;margin:12px 0;accent-color:#1368a8}footer{font-s
   <button type="button" role="tab" aria-selected="true" aria-controls="overview" id="tab-overview" data-panel="overview">概览</button>
   <button type="button" role="tab" aria-selected="false" aria-controls="wifi" id="tab-wifi" data-panel="wifi">上级 Wi-Fi</button>
   <button type="button" role="tab" aria-selected="false" aria-controls="ap" id="tab-ap" data-panel="ap">中继热点</button>
+  <button type="button" role="tab" aria-selected="false" aria-controls="security" id="tab-security" data-panel="security">安全设置</button>
   <button type="button" role="tab" aria-selected="false" aria-controls="ota" id="tab-ota" data-panel="ota">固件升级</button>
 </nav>
 <div id="notice" class="status" role="status" aria-live="polite">正在连接管理接口…</div>
@@ -71,6 +72,7 @@ progress{width:100%;height:14px;margin:12px 0;accent-color:#1368a8}footer{font-s
       <div class="row"><span class="label">网关</span><span id="gateway">—</span></div>
       <div class="row"><span class="label">DNS</span><span id="dns">—</span></div>
       <div class="row"><span class="label">信号 (RSSI)</span><span id="rssi">—</span></div>
+      <div class="row"><span class="label">Wi-Fi 发射功率上限（驱动）</span><span id="overviewPower">—</span></div>
       <div class="row"><span class="label">热点网关</span><span id="apIp">—</span></div>
       <div class="row"><span class="label">热点 DNS 配置</span><span id="dnsReady">—</span></div>
       <div class="row"><span class="label">终端 DHCP 租约</span><span id="leaseRenewRequired">—</span></div>
@@ -118,6 +120,39 @@ progress{width:100%;height:14px;margin:12px 0;accent-color:#1368a8}footer{font-s
       <div class="actions"><button class="primary" type="submit" id="saveAp">更新热点设置</button></div>
     </form>
   </article>
+  <article class="card" style="margin-top:14px">
+    <h2>Wi-Fi 发射功率</h2>
+    <div class="row"><span class="label">已保存的请求值</span><span id="txPowerRequested">—</span></div>
+    <div class="row"><span class="label">驱动报告的上限</span><span id="txPowerCurrent">—</span></div>
+    <p class="detail" id="txPowerMessage">等待设备报告功率设置。</p>
+    <form id="txPowerForm" method="post" action="/api/tx-power">
+      <label for="powerChoice">发射功率上限 (dBm)</label>
+      <select id="powerChoice" required>
+        <option value="">请选择功率上限</option>
+        <option value="11">11 dBm</option><option value="15">15 dBm</option>
+        <option value="18">18 dBm</option><option value="20">20 dBm</option>
+      </select>
+      <p class="small">这是 Wi-Fi 射频的配置上限，可能影响中继热点和上级连接。驱动可能依据法规、信道及硬件能力限制实际功率；它不是实测辐射功率，也不是当前 RSSI。调低可能使本次管理连接或上级网络中断。</p>
+      <div class="actions"><button class="primary" id="saveTxPower" type="submit" disabled>保存功率设置</button></div>
+    </form>
+  </article>
+</section>
+<section id="security" role="tabpanel" aria-labelledby="tab-security" hidden>
+  <article class="card">
+    <h2>Web 管理员密码</h2>
+    <p class="detail">登录账号保持不变。修改仅影响 Web 管理登录，不会改动中继热点密码和已保存的上级 Wi-Fi 密码。</p>
+    <form id="adminForm" method="post" action="/api/admin-password" autocomplete="off">
+      <label for="adminCurrent">当前管理员密码</label><input type="password" id="adminCurrent" maxlength="63" autocomplete="current-password" required>
+      <label for="adminReplacement">新管理员密码</label><input type="password" id="adminReplacement" minlength="8" maxlength="63" autocomplete="new-password" required>
+      <label for="adminRepeat">再次输入新密码</label><input type="password" id="adminRepeat" minlength="8" maxlength="63" autocomplete="new-password" required>
+      <p class="small">新密码需 8～63 位可打印 ASCII 字符，不能包含双引号和反斜杠。请使用独立的、足够强的管理员密码。管理网页使用本地 HTTP，密码未经 TLS 加密，只能在可信本地网络中使用。</p>
+      <div class="actions"><button class="primary" id="saveAdminPassword" type="submit" disabled>修改管理员密码</button></div>
+    </form>
+    <div id="reauthPanel" hidden>
+      <p class="detail" id="reauthMessage" role="status" aria-live="polite"></p>
+      <div class="row"><button type="button" id="reauth">重新打开并登录</button></div>
+    </div>
+  </article>
 </section>
 <section id="ota" role="tabpanel" aria-labelledby="tab-ota" hidden>
   <article class="card">
@@ -139,7 +174,7 @@ progress{width:100%;height:14px;margin:12px 0;accent-color:#1368a8}footer{font-s
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const state={token:"",busy:false,scanPending:false,clientsPending:false,snapshot:null,apPrefilled:false};
+const state={token:"",busy:false,scanPending:false,clientsPending:false,snapshot:null,apPrefilled:false,powerPrefilled:false,reauthRequired:false};
 const dash="—";
 function put(id,value){$(id).textContent=value===null||value===undefined||value===""?dash:String(value);}
 function notice(message,kind=""){const el=$("notice");el.textContent=message;el.className="status"+(kind?" "+kind:"");}
@@ -148,7 +183,7 @@ function button(label,cls,cb){const b=document.createElement("button");b.type="b
 function empty(list,text){list.replaceChildren();const li=document.createElement("li");li.textContent=text;list.appendChild(li);}
 function fitSsid(ssid){return typeof ssid==="string"&&new TextEncoder().encode(ssid).length>=1&&new TextEncoder().encode(ssid).length<=32&&!/[\u0000-\u001f\u007f]/.test(ssid);}
 function fitPass(password,open){return open?password==="":/^[\x20-\x7e]{8,63}$/.test(password);}
-function setBusy(b){state.busy=b;for(const id of ["scan","saveProfile","saveAp","upload"])$(id).disabled=b||!state.token;$("refreshClients").disabled=b||state.clientsPending||!state.token;document.querySelectorAll("button[data-delete]").forEach(el=>el.disabled=b||!state.token);}
+function setBusy(b){state.busy=b;for(const id of ["scan","saveProfile","saveAp","saveTxPower","saveAdminPassword","upload"])$(id).disabled=b||!state.token;$("refreshClients").disabled=b||state.clientsPending||!state.token;document.querySelectorAll("button[data-delete]").forEach(el=>el.disabled=b||!state.token);}
 function activate(panel){for(const tab of document.querySelectorAll("button[data-panel]")){const on=tab.dataset.panel===panel;tab.setAttribute("aria-selected",String(on));tab.tabIndex=on?0:-1;$(tab.dataset.panel).hidden=!on;}if(panel==="wifi"&&state.token)refreshProfiles().catch(report);if(panel==="overview"&&state.token)refreshClients();}
 for(const tab of document.querySelectorAll("button[data-panel]")){tab.addEventListener("click",()=>activate(tab.dataset.panel));tab.addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;const tabs=Array.from(document.querySelectorAll("button[data-panel]"));let i=tabs.indexOf(tab);i=e.key==="Home"?0:e.key==="End"?tabs.length-1:(i+(e.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length;e.preventDefault();activate(tabs[i].dataset.panel);tabs[i].focus();});}
 
@@ -162,7 +197,7 @@ async function api(path,options={}){
   try{
     const r=await fetch(path,opts);
     let data;try{data=await r.json();}catch(_){throw Error("设备返回非 JSON 响应 (HTTP "+r.status+")");}
-    if(!r.ok||data.ok===false)throw Error(typeof data.error==="string"?data.error:"请求失败 (HTTP "+r.status+")");
+    if(!r.ok||data.ok===false){const failure=Error(typeof data.error==="string"?data.error:"请求失败 (HTTP "+r.status+")");failure.httpStatus=r.status;failure.serverRejected=true;throw failure;}
     return data;
   }finally{clearTimeout(timer);}
 }
@@ -186,10 +221,23 @@ function render(s){
   put("dnsReady",s.dnsReady===true?"已配置并校验（非外网测试）":s.dnsReady===false?"未确认就绪":"未报告");
   put("leaseRenewRequired",s.leaseRenewRequired===true?"建议终端重连热点以更新租约":s.leaseRenewRequired===false?"无续租提示":"未报告");
   put("storageReady",s.storageReady===true?"可用":s.storageReady===false?"不可用":"未报告");
+  const requested=typeof s.txPowerRequestedDbm==="number"&&Number.isFinite(s.txPowerRequestedDbm)?s.txPowerRequestedDbm:null;
+  const current=typeof s.txPowerDbm==="number"&&Number.isFinite(s.txPowerDbm)?s.txPowerDbm:null;
+  put("txPowerRequested",requested===null?(s.txPowerRequestedDbm===null?"未设置；沿用驱动默认":"未报告"):requested+" dBm");
+  put("txPowerCurrent",current===null?"未取得":current+" dBm");
+  put("overviewPower",current===null?"未取得":current+" dBm");
+  if(typeof s.txPowerError==="string"&&s.txPowerError){
+    const messages={pending_apply:"功率请求已保存，等待驱动应用及读取。",driver_limited:"驱动报告的上限低于请求值；可能受法规、信道或硬件限制。",above_requested:"驱动报告上限高于请求值，尚未确认符合所请求的限制。",driver_set_failed:"驱动未能应用功率请求。",driver_read_failed:"驱动上限读取失败，不能确认已应用。",country_read_failed:"读取地区法规约束失败，功率应用状态未确认。",storage_error:"保存功率配置失败。",storage_unavailable:"配置存储不可用，功率请求未保存。",invalid_saved_tx_power:"保存的功率配置无效。",invalid_tx_power:"功率请求无效。"};
+    put("txPowerMessage",Object.prototype.hasOwnProperty.call(messages,s.txPowerError)?messages[s.txPowerError]:"设备报告错误："+s.txPowerError);
+  }
+  else if(current===null)put("txPowerMessage","驱动当前配置上限未取得，不估算实际功率。");
+  else if(requested!==null&&current!==requested)put("txPowerMessage","请求值和驱动报告上限不同；实际功率仍受硬件和法规限制。");
+  else put("txPowerMessage","显示的是驱动报告的配置上限，并非实测功率。");
+  if(!state.powerPrefilled){if([11,15,18,20].includes(requested))$("powerChoice").value=String(requested);state.powerPrefilled=true;}
   if(!state.apPrefilled&&typeof s.apSsid==="string"){$("newApSsid").value=s.apSsid;state.apPrefilled=true;}
   connection("设备已连接","ok");
 }
-async function refreshStatus(){if(state.busy)return;try{render(await api("/api/status"));}catch(_){connection("管理连接中断","error");put("lanState","状态未知");put("natState","状态未知");put("natDetail","实时状态无法读取。");put("apState","状态未知");for(const id of ["lanSsid","apSsid","clients","lanIp","gateway","dns","apIp","currentAp","currentApIp","rssi","networkError","dnsReady","leaseRenewRequired","storageReady"])put(id,dash);empty($("clientList"),"当前管理连接中断，终端列表已清空。");put("clientListStatus","连接中断，列表状态未知。");}}
+async function refreshStatus(){if(state.busy||!state.token||state.reauthRequired)return;try{const data=await api("/api/status");if(!state.reauthRequired)render(data);}catch(_){if(state.reauthRequired)return;connection("管理连接中断","error");put("lanState","状态未知");put("natState","状态未知");put("natDetail","实时状态无法读取。");put("apState","状态未知");for(const id of ["lanSsid","apSsid","clients","lanIp","gateway","dns","apIp","currentAp","currentApIp","rssi","networkError","dnsReady","leaseRenewRequired","storageReady","overviewPower","txPowerRequested","txPowerCurrent"])put(id,dash);put("txPowerMessage","管理连接中断，功率状态未知。");empty($("clientList"),"当前管理连接中断，终端列表已清空。");put("clientListStatus","连接中断，列表状态未知。");}}
 async function refreshClients(){
   if(state.busy||state.clientsPending||!state.token)return;
   state.clientsPending=true;setBusy(state.busy);
@@ -197,6 +245,7 @@ async function refreshClients(){
   const list=$("clientList");
   try{
     const data=await api("/api/clients");
+    if(state.reauthRequired)return;
     list.replaceChildren();
     const reason=typeof data.error==="string"?data.error:"";
     if(data.available!==true){
@@ -221,13 +270,13 @@ async function refreshClients(){
     if(data.ipAvailable!==true)summary+=" DHCP IP 映射未取得；MAC 与信号仍按设备原始报告展示。";
     if(reason)summary+=" "+reason;
     put("clientListStatus",summary);
-  }catch(e){empty(list,"无法取得终端列表。");put("clientListStatus",e&&e.message?e.message:"列表获取失败。");}
+  }catch(e){if(!state.reauthRequired){empty(list,"无法取得终端列表。");put("clientListStatus",e&&e.message?e.message:"列表获取失败。");}}
   finally{state.clientsPending=false;setBusy(state.busy);}
 }
 $("refreshClients").addEventListener("click",refreshClients);
 function listNetworkItem(ssid,desc,action){const li=document.createElement("li");const text=document.createElement("div");const name=document.createElement("span");name.className="ssid";name.textContent=ssid||"（隐藏网络）";text.appendChild(name);if(desc){const detail=document.createElement("div");detail.className="small";detail.textContent=desc;text.appendChild(detail);}li.append(text,action);return li;}
 async function refreshProfiles(){
-  const data=await api("/api/profiles");const list=$("profileList");list.replaceChildren();
+  const data=await api("/api/profiles");if(state.reauthRequired)return;const list=$("profileList");list.replaceChildren();
   const items=Array.isArray(data.profiles)?data.profiles:[];
   if(!items.length){empty(list,"尚未保存上级网络。");return;}
   items.forEach(item=>{if(!item||!fitSsid(item.ssid))return;const ssid=item.ssid;
@@ -240,7 +289,7 @@ async function scan(){
   const deadline=Date.now()+25000;
   try{
     let data;
-    do{data=await api("/api/scan",{guarded:true});if(!data.scanning)break;await new Promise(resolve=>setTimeout(resolve,1200));}while(Date.now()<deadline);
+    do{if(state.reauthRequired)return;data=await api("/api/scan",{guarded:true});if(state.reauthRequired)return;if(!data.scanning)break;await new Promise(resolve=>setTimeout(resolve,1200));}while(Date.now()<deadline);
     if(data.scanning)throw Error("扫描未结束，请稍后再试。");
     if(data.error)throw Error(String(data.error));
     const list=$("scanList");list.replaceChildren();const items=Array.isArray(data.networks)?data.networks:[];
@@ -250,7 +299,7 @@ async function scan(){
       list.appendChild(listNetworkItem(n.ssid,desc,choose));});
     if(!list.childElementCount)empty(list,"未找到可显示的 SSID，可手动输入。");
     put("scanStatus",list.childElementCount?"扫描结束；可选择网络或手动配置。":"扫描结束。");
-  }catch(e){put("scanStatus",e.message);report(e);}finally{state.scanPending=false;$("scan").disabled=state.busy||!state.token;}
+  }catch(e){if(!state.reauthRequired){put("scanStatus",e.message);report(e);}}finally{state.scanPending=false;$("scan").disabled=state.busy||!state.token;}
 }
 function toggleOpen(){const open=$("openNetwork").checked;const pass=$("profilePass");pass.disabled=open;pass.required=!open;if(open)pass.value="";}
 $("openNetwork").addEventListener("change",toggleOpen);
@@ -263,6 +312,48 @@ async function mutate(path,body,success){
 }
 $("profileForm").addEventListener("submit",async e=>{e.preventDefault();const ssid=$("profileSsid").value;const open=$("openNetwork").checked;const password=open?"":$("profilePass").value;if(!fitSsid(ssid)||!fitPass(password,open)){notice("SSID 需 1～32 字节。加密网络密码需 8～63 位可打印 ASCII 字符。","error");return;}if(await mutate("/api/profiles",{ssid,password},"配置已保存，设备将连接上级 Wi-Fi；管理连接可能短暂中断。"))$("profilePass").value="";});
 $("apForm").addEventListener("submit",async e=>{e.preventDefault();const ssid=$("newApSsid").value,password=$("newApPass").value;if(!fitSsid(ssid)||!fitPass(password,false)){notice("请填写有效 SSID (1～32 字节) 和 8～63 位可打印 ASCII 密码。","error");return;}if(!confirm("应用新热点设置会使设备重新配置热点。请确认已记住新名称与密码。"))return;if(await mutate("/api/ap",{ssid,password},"新热点配置已保存。若当前连接中断，请重新连接“"+ssid+"”，再访问热点管理地址。"))$("newApPass").value="";});
+$("txPowerForm").addEventListener("submit",async e=>{
+  e.preventDefault();if(state.busy||!state.token)return;
+  const dbm=$("powerChoice").value;
+  if(!["11","15","18","20"].includes(dbm)){notice("请选择 11、15、18 或 20 dBm。","error");return;}
+  if(!confirm("保存发射功率配置后，当前管理连接可能中断。确认修改？"))return;
+  await mutate("/api/tx-power",{dbm},"功率请求已保存，请查看设备当前报告的驱动上限；不代表实际发射功率。");
+});
+function clearAdminInputs(){for(const id of ["adminCurrent","adminReplacement","adminRepeat"])$(id).value="";}
+function adminPasswordFits(p){return /^[\x20-\x7e]{8,63}$/.test(p)&&!/["\\]/.test(p);}
+function lockForReauth(message,kind){
+  state.reauthRequired=true;state.token="";state.snapshot=null;clearAdminInputs();
+  $("profilePass").value="";$("newApPass").value="";
+  $("adminForm").hidden=true;$("reauthPanel").hidden=false;
+  put("reauthMessage",message);notice(message,kind);connection("需要重新登录","warn");
+  for(const panel of ["overview","wifi","ap","ota"])$(panel).hidden=true;
+  $("security").hidden=false;
+  for(const tab of document.querySelectorAll("button[data-panel]")){tab.disabled=true;tab.setAttribute("aria-selected",String(tab.dataset.panel==="security"));}
+  setBusy(true);
+}
+$("reauth").addEventListener("click",()=>location.reload());
+$("adminForm").addEventListener("submit",async e=>{
+  e.preventDefault();if(state.busy||!state.token||state.reauthRequired)return;
+  const current=$("adminCurrent").value,replacement=$("adminReplacement").value;
+  if(!current||current.length>63||!adminPasswordFits(replacement)||replacement!==$("adminRepeat").value){clearAdminInputs();notice("请填写当前密码、符合规则的新密码及一致的重复密码。","error");return;}
+  if(!confirm("确认修改管理员密码？成功后旧登录会失效；热点和上级 Wi-Fi 密码不变。")){clearAdminInputs();return;}
+  setBusy(true);
+  try{
+    const result=await api("/api/admin-password",{method:"POST",body:{current,replacement},guarded:true});
+    if(!result||result.ok!==true){lockForReauth("设备响应无法确认。请重新登录核对当前密码，勿立即重试。","error");return;}
+    lockForReauth("管理员密码已修改。旧管理会话已失效，请重新打开页面并使用新密码登录；若浏览器自动发送旧凭据，使用新登录窗口或清除旧凭据。","ok");
+  }catch(e){
+    if(e&&e.serverRejected){
+      const code=e.httpStatus;
+      if(code===401){lockForReauth("管理员登录已失效，请重新打开页面登录。","error");}
+      else if(code===403){notice("密码验证或会话校验未通过，请核对当前密码或重新登录。","error");}
+      else if(code===400){notice("新密码或请求不符合要求。","error");}
+      else if(code===409){notice("OTA 正在进行，暂不允许修改管理员密码。","error");}
+      else if(code===503){lockForReauth("设备暂未确认密码保存。请先重新登录；若持续失败，安全重启设备后核对当前密码，不要连续重试。","error");}
+      else {lockForReauth("设备异常响应，密码变更结果未知。请重新登录确认，不要连续重试。","error");}
+    }else lockForReauth("设备连接中断或响应未知，密码变更结果不能确认。请重新登录核对，不要连续重试。","error");
+  }finally{clearAdminInputs();if(!state.reauthRequired)setBusy(false);}
+});
 const maxImage=1310720;
 function imageOk(file){return file&&typeof file.name==="string"&&/\.bin$/i.test(file.name)&&file.size>0&&file.size<=maxImage;}
 $("firmware").addEventListener("change",()=>{const f=$("firmware").files[0];put("fileInfo",f?f.name+" · "+f.size.toLocaleString()+" 字节"+(imageOk(f)?"":" · 文件类型/容量不符合要求"):"应用分区上限："+maxImage.toLocaleString()+" 字节。");$("otaCheck").checked=false;});
@@ -350,7 +441,7 @@ bool validPassword(const String& pass,bool allowOpen){
 
 bool guardMutation(WebServer& server,Security& security,Ota& ota) {
   if(!security.require(server,true))return false;
-  if(ota.busy()){ error(server,409,"OTA 正在进行，暂不允许修改网络配置。"); return false; }
+  if(ota.busy()){ error(server,409,"OTA 正在进行，暂不允许修改配置。"); return false; }
   return true;
 }
 }
@@ -410,6 +501,38 @@ void registerWebRoutes(WebServer& server,Network& network,Security& security,Ota
         }
         if(!network.setAp(ssid,pass)){error(server,409,"热点配置未保存。");return;}
         json(server,200,"{\"ok\":true}");
+    });
+    server.on("/api/tx-power",HTTP_POST,[&server,&network,&security,&ota](){
+        if(!guardMutation(server,security,ota))return;
+        String value;
+        if(server.args()!=1||!exactArgument(server,"dbm",value)){
+            error(server,400,"功率参数无效。");return;
+        }
+        int dbm=0;
+        if(value=="11") dbm=11; else if(value=="15")dbm=15;
+        else if(value=="18")dbm=18; else if(value=="20")dbm=20;
+        else{error(server,400,"功率上限仅支持 11、15、18 或 20 dBm。");return;}
+        if(!network.setTxPower(dbm)){error(server,409,"未能确认功率请求保存；请查看设备报告状态。");return;}
+        json(server,200,"{\"ok\":true}");
+    });
+    server.on("/api/admin-password",HTTP_POST,[&server,&network,&security,&ota](){
+        if(!guardMutation(server,security,ota))return;
+        if(!network.apConfigStored()){error(server,503,"热点配置存储未确认，暂不修改管理密码，以免重启时热点密码改变。");return;}
+        String current,replacement;
+        if(server.args()!=2||!exactArgument(server,"current",current)||!exactArgument(server,"replacement",replacement)||current.length()==0||current.length()>63||!validPassword(replacement,false)){
+            error(server,400,"密码参数无效。");return;
+        }
+        for(size_t i=0;i<replacement.length();++i){
+            if(replacement[i]=='"'||replacement[i]=='\\'){error(server,400,"新密码格式不符合要求。");return;}
+        }
+        switch(security.changePassword(current,replacement)){
+          case PasswordChangeResult::OK: json(server,200,"{\"ok\":true}");return;
+          case PasswordChangeResult::INVALID: error(server,400,"新密码格式不符合要求。");return;
+          case PasswordChangeResult::AUTH_FAILED: error(server,403,"密码验证未通过。");return;
+          case PasswordChangeResult::STORAGE:
+          case PasswordChangeResult::NOT_READY: error(server,503,"暂未确认密码保存，请检查设备存储状态。");return;
+        }
+        error(server,503,"暂未确认密码保存。");
     });
     ota.registerRoutes(server,security);
     server.onNotFound([&server,&security](){
