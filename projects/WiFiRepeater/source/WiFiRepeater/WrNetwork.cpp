@@ -1,0 +1,335 @@
+#include "WrNetwork.h"
+#include <esp_arduino_version.h>
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3,1,3)
+#include <esp_wifi_ap_get_sta_list.h>
+#endif
+#include <esp_netif.h>
+#include <esp_wifi.h>
+#include <sdkconfig.h>
+#include <dhcpserver/dhcpserver.h>
+#include <dhcpserver/dhcpserver_options.h>
+#include <string.h>
+
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3,1,3) && defined(CONFIG_LWIP_IP_FORWARD) && CONFIG_LWIP_IP_FORWARD && defined(CONFIG_LWIP_IPV4_NAPT) && CONFIG_LWIP_IPV4_NAPT
+#define WR_NAPT 1
+#else
+#define WR_NAPT 0
+#endif
+#if defined(CONFIG_LWIP_IP_FORWARD) && CONFIG_LWIP_IP_FORWARD && !WR_NAPT
+#define WR_UNSAFE_FORWARD 1
+#else
+#define WR_UNSAFE_FORWARD 0
+#endif
+
+namespace wr {
+namespace {
+constexpr uint32_t MAGIC=0x57525031u;
+const IPAddress ZERO(0,0,0,0), MASK(255,255,255,0);
+static bool due(uint32_t n,uint32_t t){return static_cast<int32_t>(n-t)>=0;}
+static bool nonzero(IPAddress ip){return ip!=ZERO;}
+static uint32_t ipnum(IPAddress a){return (uint32_t(a[0])<<24)|(uint32_t(a[1])<<16)|(uint32_t(a[2])<<8)|a[3];}
+static bool overlap(IPAddress a,IPAddress am,IPAddress b,IPAddress bm){
+  uint32_t x=ipnum(a)&ipnum(am), y=ipnum(b)&ipnum(bm);
+  return x<=(y|~ipnum(bm)) && y<=(x|~ipnum(am));
+}
+static bool validMask(IPAddress m){
+  uint32_t t=ipnum(m); return t!=0 && ((~t)&(~t+1u))==0;
+}
+static int utf8len(const String& s,size_t i){
+  uint8_t a=static_cast<uint8_t>(s[i]);if(a<0x80)return 1;
+  int n=(a>=0xC2&&a<=0xDF)?2:(a>=0xE0&&a<=0xEF)?3:(a>=0xF0&&a<=0xF4)?4:0;
+  if(!n||i+n>s.length())return 0;
+  uint8_t b=static_cast<uint8_t>(s[i+1]);
+  if((a==0xE0&&b<0xA0)||(a==0xED&&b>=0xA0)||(a==0xF0&&b<0x90)||(a==0xF4&&b>=0x90))return 0;
+  for(int j=1;j<n;++j)if((static_cast<uint8_t>(s[i+j])&0xC0)!=0x80)return 0;
+  return n;
+}
+static bool ssidOk(const String& s){
+  if(!s.length()||s.length()>32)return false;
+  for(size_t i=0;i<s.length();){int n=utf8len(s,i);if(!n||static_cast<uint8_t>(s[i])<0x20||s[i]==0x7f)return false;i+=n;}
+  return true;
+}
+static bool pwOk(const String& s,bool allowOpen){
+  if(s.length()==0)return allowOpen;
+  if(s.length()<8||s.length()>63)return false;
+  for(size_t i=0;i<s.length();++i)if(static_cast<uint8_t>(s[i])<0x20||static_cast<uint8_t>(s[i])>0x7E)return false;
+  return true;
+}
+static String quoted(const String& s){
+  String out;out.reserve(s.length()+8);out+='"';
+  for(size_t i=0;i<s.length();){
+    unsigned c=static_cast<uint8_t>(s[i]);
+    if(c=='"'||c=='\\'){out+='\\';out+=char(c);++i;}
+    else if(c<32){char buf[7];snprintf(buf,sizeof buf,"\\u%04x",c);out+=buf;++i;}
+    else {int n=utf8len(s,i);if(!n){out+="\\uFFFD";++i;}else{for(int j=0;j<n;++j)out+=s[i+j];i+=n;}}
+  }
+  out+='"';return out;
+}
+static const char* jb(bool b){return b?"true":"false";}
+template<size_t N> static void put(char (&dst)[N],const String& s){memset(dst,0,N);memcpy(dst,s.c_str(),s.length()<N?s.length():N-1);}
+template<size_t N> static bool terminated(const char (&s)[N]){return memchr(s,'\0',N)!=nullptr;}
+static bool alternateSubnet(IPAddress ip,IPAddress mask,IPAddress& candidate){
+  const IPAddress c[]={IPAddress(192,168,50,1),IPAddress(172,23,42,1),IPAddress(10,77,77,1),IPAddress(192,168,230,1),IPAddress(172,31,250,1)};
+  for(const auto& x:c)if(!overlap(ip,mask,x,MASK)){candidate=x;return true;}
+  return false;
+}
+}
+
+bool Network::save(const Config& next){
+  if(!storageReady_||prefs_.putBytes("cfg",&next,sizeof next)!=sizeof next){error_="storage_error";return false;}
+  cfg_=next;return true;
+}
+
+bool Network::begin(const String& defaultApPassword){
+  if(!pwOk(defaultApPassword,false)){error_="invalid_default_ap_password";return false;}
+  cfg_={};cfg_.magic=MAGIC;
+  char name[24];snprintf(name,sizeof name,"Repeater-%06lX",(unsigned long)(ESP.getEfuseMac()&0xFFFFFF));
+  put(cfg_.apSsid,String(name));put(cfg_.apPassword,defaultApPassword);
+  storageReady_=prefs_.begin("wr-net-v1",false);
+  if(storageReady_&&prefs_.isKey("cfg")){
+    Config x{};bool ok=prefs_.getBytesLength("cfg")==sizeof x && prefs_.getBytes("cfg",&x,sizeof x)==sizeof x;
+    ok=ok&&x.magic==MAGIC&&x.count<=kProfiles&&terminated(x.apSsid)&&terminated(x.apPassword);
+    ok=ok&&ssidOk(String(x.apSsid))&&pwOk(String(x.apPassword),false);
+    for(unsigned i=0;ok&&i<x.count;++i){
+      ok=terminated(x.profiles[i].ssid)&&terminated(x.profiles[i].password);
+      ok=ok&&ssidOk(String(x.profiles[i].ssid))&&pwOk(String(x.profiles[i].password),true);
+      for(unsigned j=0;ok&&j<i;++j)if(!strcmp(x.profiles[i].ssid,x.profiles[j].ssid))ok=false;
+    }
+    if(ok)cfg_=x;
+    else{storageReady_=false;error_="invalid_saved_config";}
+  }else if(storageReady_){
+    Preferences old; if(old.begin("radar",true)){
+      String r=old.getString("wifi","");old.end();
+      int p=r.indexOf(':');unsigned n=0;bool ok=p>0&&p<=2;
+      for(int i=0;ok&&i<p;++i){char ch=r[i];if(ch<'0'||ch>'9')ok=false;else n=n*10+unsigned(ch-'0');}
+      if(ok&&n>=1&&n<=32&&r.length()>=size_t(p+1+n)){
+        String s=r.substring(p+1,p+1+n),pass=r.substring(p+1+n);
+        if(ssidOk(s)&&pwOk(pass,true)){cfg_.count=1;put(cfg_.profiles[0].ssid,s);put(cfg_.profiles[0].password,pass);}
+      }
+    }
+    if(!save(cfg_))storageReady_=false;
+  }else error_="storage_error";
+  WiFi.persistent(false);WiFi.setAutoReconnect(false);
+  uint32_t now=millis();retryAt_=now;apRetryAt_=now;routeRetryAt_=now;
+  bool started=startAp();
+  if(started&&error_.length()==0&&!WR_NAPT)error_="napt_unavailable";
+  if(!started)apRetryAt_=now+5000;
+  return true;
+}
+
+bool Network::configureApIp(IPAddress ip){
+  IPAddress lease(ip[0],ip[1],ip[2],20);
+  if(!WiFi.softAPConfig(ip,ip,MASK,lease))return false;
+  if(WiFi.softAPIP()!=ip)return false;
+  apIp_=ip;dnsReady_=false;return true;
+}
+bool Network::startAp(){
+  if(!disableNat())stopStation();
+  if(!WiFi.mode(WIFI_AP_STA)||!WiFi.softAP(cfg_.apSsid,cfg_.apPassword,1,false,4)||!configureApIp(apIp_)){
+    apStarted_=false;stopStation();WiFi.mode(WIFI_STA);error_="ap_start_failed";return false;
+  }
+  apStarted_=true;routeRetryAt_=millis();return true;
+}
+
+bool Network::connected(){return WiFi.status()==WL_CONNECTED&&nonzero(WiFi.localIP());}
+bool Network::disableNat(){
+#if WR_NAPT
+  if((nat_||natUnknown_)&&!WiFi.AP.enableNAPT(false)){nat_=false;natUnknown_=true;error_="napt_disable_failed";WiFi.disconnect(false,false);return false;}
+#endif
+  nat_=false;natUnknown_=false;return true;
+}
+void Network::stopStation(){
+  disableNat();WiFi.disconnect(false,false);connecting_=false;hadLan_=false;dnsReady_=false;
+  lastIp_=ZERO;lastMask_=ZERO;lastGateway_=ZERO;lastDns_=ZERO;
+}
+void Network::startStation(uint32_t n){
+  if(!cfg_.count||!apStarted_||WR_UNSAFE_FORWARD)return;
+#if WR_NAPT
+  natUnknown_=true; // make reset mandatory before every fresh uplink
+  if(!disableNat()){retryAt_=n+5000;return;}
+#endif
+  if(cursor_>=cfg_.count)cursor_=0;
+  WiFi.begin(cfg_.profiles[cursor_].ssid,cfg_.profiles[cursor_].password);
+  connecting_=true;startedAt_=n;error_="connecting";
+}
+void Network::retryStation(uint32_t n,const char* reason){
+  stopStation();error_=reason;
+  if(cfg_.count)cursor_=uint8_t((cursor_+1)%cfg_.count);
+  if(failures_<5)++failures_;
+  retryAt_=n+(3000UL<<failures_);
+}
+
+bool Network::configureDns(IPAddress dns){
+  if(!nonzero(dns))return false;
+  esp_netif_t* ap=esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");if(!ap)return false;
+  esp_err_t r=esp_netif_dhcps_stop(ap);
+  if(r!=ESP_OK&&r!=ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED)return false;
+  esp_netif_dns_info_t di{};di.ip.type=ESP_IPADDR_TYPE_V4;di.ip.u_addr.ip4.addr=static_cast<uint32_t>(dns);
+  bool ok=esp_netif_set_dns_info(ap,ESP_NETIF_DNS_MAIN,&di)==ESP_OK;
+  dhcps_offer_t offer=OFFER_DNS;
+  ok=(esp_netif_dhcps_option(ap,ESP_NETIF_OP_SET,ESP_NETIF_DOMAIN_NAME_SERVER,&offer,sizeof offer)==ESP_OK)&&ok;
+  r=esp_netif_dhcps_start(ap);
+  ok=(r==ESP_OK||r==ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED)&&ok;
+  esp_netif_dns_info_t actual{};
+  ok=ok&&esp_netif_get_dns_info(ap,ESP_NETIF_DNS_MAIN,&actual)==ESP_OK&&actual.ip.type==ESP_IPADDR_TYPE_V4&&actual.ip.u_addr.ip4.addr==static_cast<uint32_t>(dns);
+  if(ok&&WiFi.softAPgetStationNum())leaseRenew_=true;
+  return ok;
+}
+
+
+void Network::tick(){
+  uint32_t now=millis();updateScan(now);
+  if(apStarted_&&!WiFi.softAPgetStationNum())leaseRenew_=false;
+  if(apStarted_&&!apReady()){apStarted_=false;stopStation();apRetryAt_=now+5000;error_="ap_lost";}
+  if(apPending_&&due(now,apDue_)&&!scanning_){apPending_=false;apRetryAt_=now;if(!startAp())apRetryAt_=now+5000;return;}
+  if(!apStarted_&&due(now,apRetryAt_)){apRetryAt_=now+5000;if(!startAp())return;}
+  if(!apStarted_)return;
+  if(profilesPending_&&due(now,profilesDue_)&&!scanning_){
+    profilesPending_=false;stopStation();cursor_=0;failures_=0;retryAt_=now+300;
+    if(!cfg_.count)error_="no_upstream_profile";
+    return;
+  }
+  if(WR_UNSAFE_FORWARD){error_="napt_unavailable";return;}
+  if(connected()&&!connecting_&&!hadLan_){stopStation();return;}
+  if(connected()){
+    connecting_=false;
+    IPAddress ip=WiFi.localIP(),mask=WiFi.subnetMask(),gw=WiFi.gatewayIP(),dns=WiFi.dnsIP(0);
+    if(!nonzero(dns))dns=WiFi.dnsIP(1);
+    bool changed=!hadLan_||ip!=lastIp_||mask!=lastMask_||gw!=lastGateway_||dns!=lastDns_;
+    hadLan_=true;
+    if(changed){
+      if(!disableNat()){retryStation(now,"napt_disable_failed");return;}
+      lastIp_=ip;lastMask_=mask;lastGateway_=gw;lastDns_=dns;dnsReady_=false;routeRetryAt_=now;
+    }
+    if(!validMask(mask)){retryStation(now,"invalid_upstream_mask");return;}
+    conflict_=overlap(ip,mask,apIp_,MASK);
+    if(conflict_){
+      IPAddress next;
+      if(!disableNat()||!alternateSubnet(ip,mask,next)||!configureApIp(next)){
+        retryStation(now,"subnet_conflict_no_safe_route");return;
+      }
+      conflict_=false;leaseRenew_=true;
+      if(WiFi.softAPgetStationNum())esp_wifi_deauth_sta(0);
+      if(!connected()){retryStation(now,"upstream_lost_during_ap_readdress");return;}
+      routeRetryAt_=now;
+    }
+#if WR_NAPT
+    if((!dnsReady_||!nat_)&&due(now,routeRetryAt_)){
+      if(!nonzero(gw)||!nonzero(dns)){retryStation(now,"upstream_gateway_or_dns_missing");return;}
+      if(!dnsReady_){dnsReady_=configureDns(dns);if(!dnsReady_){retryStation(now,"dhcp_dns_setup_failed");return;}}
+      if(!WiFi.AP.enableNAPT(true)){retryStation(now,"napt_enable_failed");return;}
+      nat_=true;natUnknown_=false;
+    }
+    if(nat_){failures_=0;error_="";}
+#else
+    failures_=0;error_="napt_unavailable";
+#endif
+  }else if(hadLan_||nat_){retryStation(now,"upstream_disconnected");}
+  else if(connecting_){if(!scanning_&&uint32_t(now-startedAt_)>=15000)retryStation(now,"upstream_connection_timeout");}
+  else if(!scanning_&&!profilesPending_&&cfg_.count&&due(now,retryAt_))startStation(now);
+  else if(!cfg_.count&&error_.length()==0)error_="no_upstream_profile";
+}
+
+void Network::updateScan(uint32_t now){
+  if(!scanning_)return;
+  int16_t n=WiFi.scanComplete();
+  if(n==WIFI_SCAN_RUNNING&&uint32_t(now-scanAt_)<18000)return;
+  String list="[";
+  if(n>=0){
+    unsigned count=0;
+    for(int i=0;i<n&&i<256&&count<32;++i){
+      String s=WiFi.SSID(i);if(!ssidOk(s))continue;
+      if(count++)list+=',';
+      list+="{\"ssid\":";list+=quoted(s);list+=",\"rssi\":";list+=String(WiFi.RSSI(i));
+      list+=",\"secure\":";list+=jb(WiFi.encryptionType(i)!=WIFI_AUTH_OPEN);list+=",\"channel\":";list+=String(WiFi.channel(i));list+='}';
+    }
+    scanError_="";
+  }else{if(n==WIFI_SCAN_RUNNING)esp_wifi_scan_stop();scanError_="scan_failed";}
+  list+=']';scanCache_=list;WiFi.scanDelete();scanning_=false;scanned_=true;scanAt_=now;
+}
+String Network::scanJson(){
+  uint32_t now=millis();updateScan(now);
+  if(!scanning_&&(!scanned_||uint32_t(now-scanAt_)>=15000)){
+    if(!apStarted_||connecting_||apPending_||profilesPending_){scanError_="network_busy";}
+    else {
+      WiFi.scanDelete();int16_t r=WiFi.scanNetworks(true,false,false,200);
+      if(r==WIFI_SCAN_FAILED){scanError_="scan_start_failed";scanned_=true;scanAt_=now;}
+      else{scanning_=true;scanError_="";scanAt_=now;updateScan(now);}
+    }
+  }
+  String s="{\"scanning\":";s+=jb(scanning_);s+=",\"networks\":";s+=scanCache_;s+=",\"error\":";s+=quoted(scanError_);s+='}';return s;
+}
+
+String Network::profilesJson(){
+  String s="{\"profiles\":[";
+  for(unsigned i=0;i<cfg_.count;++i){if(i)s+=',';s+="{\"ssid\":";s+=quoted(String(cfg_.profiles[i].ssid));s+='}';}
+  s+="]}";return s;
+}
+bool Network::upsertProfile(const String& ssid,const String& password){
+  if(!ssidOk(ssid)||!pwOk(password,true))return false;
+  Config next=cfg_;unsigned i=0;
+  for(;i<cfg_.count;++i)if(ssid==String(cfg_.profiles[i].ssid))break;
+  if(i==cfg_.count){if(i==kProfiles)return false;++next.count;}
+  for(unsigned j=i;j>0;--j)next.profiles[j]=next.profiles[j-1];
+  put(next.profiles[0].ssid,ssid);put(next.profiles[0].password,password);
+  if(!save(next))return false;
+  profilesPending_=true;profilesDue_=millis()+1200;return true;
+}
+bool Network::removeProfile(const String& ssid){
+  unsigned i=0;for(;i<cfg_.count;++i)if(ssid==String(cfg_.profiles[i].ssid))break;
+  if(i==cfg_.count)return false;
+  Config next=cfg_;for(unsigned j=i+1;j<next.count;++j)next.profiles[j-1]=next.profiles[j];
+  --next.count;next.profiles[next.count]={};
+  if(!save(next))return false;
+  profilesPending_=true;profilesDue_=millis()+1200;return true;
+}
+bool Network::setAp(const String& ssid,const String& password){
+  if(!ssidOk(ssid)||!pwOk(password,false))return false;
+  Config next=cfg_;put(next.apSsid,ssid);put(next.apPassword,password);
+  if(!save(next))return false;
+  apPending_=true;apDue_=millis()+1200;return true;
+}
+String Network::apSsid(){return apStarted_?WiFi.softAPSSID():String(cfg_.apSsid);}
+bool Network::naptActive(){return nat_&&apStarted_&&connected();}
+String Network::statusJson(){
+  bool lan=connected();String s; s.reserve(420);
+  s="{\"ap\":";s+=jb(apStarted_);s+=",\"apSsid\":";s+=quoted(apSsid());
+  s+=",\"apIp\":";s+=quoted(apStarted_?WiFi.softAPIP().toString():String(""));
+  s+=",\"apClients\":";s+=String(apStarted_?WiFi.softAPgetStationNum():0);
+  s+=",\"lan\":";s+=jb(lan);s+=",\"ssid\":";s+=quoted(lan?WiFi.SSID():String(""));
+  s+=",\"ip\":";s+=quoted(lan?WiFi.localIP().toString():String(""));
+  s+=",\"gateway\":";s+=quoted(lan?WiFi.gatewayIP().toString():String(""));
+  s+=",\"dns\":";s+=quoted(lan&&nonzero(lastDns_)?lastDns_.toString():String(""));
+  s+=",\"rssi\":";s+=lan?String(WiFi.RSSI()):String("null");
+  s+=",\"naptAvailable\":";s+=jb(WR_NAPT);s+=",\"naptActive\":";s+=jb(naptActive());
+  s+=",\"subnetConflict\":";s+=jb(conflict_);s+=",\"dnsReady\":";s+=jb(dnsReady_&&lan);
+  s+=",\"leaseRenewRequired\":";s+=jb(leaseRenew_);s+=",\"storageReady\":";s+=jb(storageReady_);
+  s+=",\"lastError\":";s+=quoted(error_);s+='}';return s;
+}
+
+String Network::clientsJson(){
+  if(!apStarted_)return "{\"available\":false,\"ipAvailable\":false,\"count\":0,\"clients\":[],\"error\":\"ap_not_ready\"}";
+  wifi_sta_list_t stations{};
+  if(esp_wifi_ap_get_sta_list(&stations)!=ESP_OK||stations.num<0||stations.num>int(sizeof stations.sta/sizeof stations.sta[0]))
+    return "{\"available\":false,\"ipAvailable\":false,\"count\":0,\"clients\":[],\"error\":\"station_query_failed\"}";
+  bool haveIp=false;
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3,1,3)
+  wifi_sta_mac_ip_list_t mapped{};
+  haveIp=esp_wifi_ap_get_sta_list_with_ip(&stations,&mapped)==ESP_OK&&mapped.num>=0&&mapped.num<=int(sizeof mapped.sta/sizeof mapped.sta[0]);
+#endif
+  String s="{\"available\":true,\"ipAvailable\":";s+=jb(haveIp);s+=",\"count\":";s+=String(stations.num);s+=",\"clients\":[";
+  for(int i=0;i<stations.num;++i){
+    if(i)s+=',';
+    const auto& st=stations.sta[i];char mac[18];snprintf(mac,sizeof mac,"%02X:%02X:%02X:%02X:%02X:%02X",(unsigned)st.mac[0],(unsigned)st.mac[1],(unsigned)st.mac[2],(unsigned)st.mac[3],(unsigned)st.mac[4],(unsigned)st.mac[5]);
+    s+="{\"mac\":";s+=quoted(String(mac));s+=",\"rssi\":";s+=String(int(st.rssi));s+=",\"ip\":";bool matched=false;
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3,1,3)
+    if(haveIp)for(int j=0;j<mapped.num;++j){if(!memcmp(st.mac,mapped.sta[j].mac,6)&&mapped.sta[j].ip.addr){s+=quoted(IPAddress(mapped.sta[j].ip.addr).toString());matched=true;break;}}
+#endif
+    if(!matched)s+="null";
+    s+='}';
+  }
+  s+="],\"error\":\"\"}";return s;
+}
+bool Network::apReady(){return apStarted_&&nonzero(WiFi.softAPIP())&&((WiFi.getMode()&WIFI_MODE_AP)!=0);}
+}
+

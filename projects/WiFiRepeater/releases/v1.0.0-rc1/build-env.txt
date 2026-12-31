@@ -1,0 +1,20 @@
+Build UTC: 2026-12-31T08:08:14Z
+arduino-cli  Version: 1.1.1 Commit: fa6eafcb Date: 2024-11-22T09:31:40Z
+ID          Installed Latest Name
+esp32:esp32 3.1.3     4.0.0  esp32
+
+esptool.py v4.8.1
+4.8.1
+FQBN: esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashSize=4M,FlashMode=dio,PSRAM=disabled,PartitionScheme=default
+Build directory: $TOOLCHAIN_ROOT/repeater-build-final
+Sketch sources SHA-256:
+6ceee436e0e6f8320ccd189ae946d9f72753775d3f0cabce85c135fa0546efd0  ./Ota.cpp
+cda9e3a3b963ff962ad1747441194bdc9be7c6d3a5d3e4e9d9c93f8aaedc0cfb  ./Ota.h
+0a0bd5aa6d08bc9d414352468ba5fb7c87f05fdae417a9e84179697207c2c877  ./OtaImageGate.h
+0566395e87e7174f9d9c54546a60540ef45734210ad0845c5fc511b227093b26  ./Security.cpp
+c045dae2a8ea0b78fd62c8f0d4109f25fba9f235b026e46f5eb9a78e4405a47b  ./Security.h
+f374bff9b3e8cbf5f1eaafee6e8ddb5109a71a305c02f007b0fd33e49c81d93d  ./WebUi.cpp
+45c66b54c677c9e6f59f1ddf9b8bd46ae0e8c3e10e1160b7a8117e73e1ee0000  ./WebUi.h
+7d3d0a515d1ac8a56b3056d24d5a0affa37df82538da53ee5a1dd5e297cb86a7  ./WiFiRepeater.ino
+06e7b8e93ba12a8a898c6b9805aa04e6444a95a371341f38c1fae12f788ec857  ./WrNetwork.cpp
+fc94c2ff4af55ac758566d0931c3afda3909f8ecfde882c78e4e721e552341e3  ./WrNetwork.h

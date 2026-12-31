@@ -1,0 +1,13 @@
+Sketch uses 979620 bytes (74%) of program storage space. Maximum is 1310720 bytes.
+Global variables use 46148 bytes (14%) of dynamic memory, leaving 281532 bytes for local variables. Maximum is 327680 bytes.
+
+Used library Version Path
+WebServer    3.1.3   $TOOLCHAIN_ROOT/data/packages/esp32/hardware/esp32/3.1.3/libraries/WebServer
+FS           3.1.3   $TOOLCHAIN_ROOT/data/packages/esp32/hardware/esp32/3.1.3/libraries/FS
+Networking   3.1.3   $TOOLCHAIN_ROOT/data/packages/esp32/hardware/esp32/3.1.3/libraries/Network
+WiFi         3.1.3   $TOOLCHAIN_ROOT/data/packages/esp32/hardware/esp32/3.1.3/libraries/WiFi
+Preferences  3.1.3   $TOOLCHAIN_ROOT/data/packages/esp32/hardware/esp32/3.1.3/libraries/Preferences
+Update       3.1.3   $TOOLCHAIN_ROOT/data/packages/esp32/hardware/esp32/3.1.3/libraries/Update
+
+Used platform Version Path
+esp32:esp32   3.1.3   $TOOLCHAIN_ROOT/data/packages/esp32/hardware/esp32/3.1.3

@@ -1,0 +1,2 @@
+e530f6f95b0a659d5fd21a49a42edebf05c1d4a46848058f330d1254d59f52c1  WiFiRepeater-v1.0.0-OTA.bin
+016f3b9ec57389a393d99f2984f98e1f8ae2cbfe2e82f9cd960996403ddf1727  WiFiRepeater-v1.0.0-factory.bin

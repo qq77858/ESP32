@@ -1,0 +1,1 @@
+PASS: authentic application structure and exact stream boundaries; factory, malformed, wrong-chip, no-digest, corrupt-XOR, truncation, trailing, oversized, and duplicate-extra input rejected. On-device SDK SHA256 verification remains required.

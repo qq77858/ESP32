@@ -1,0 +1,3 @@
+420032c8 T APClass::enableNAPT(bool)
+4202f71c T esp_netif_napt_enable
+4202315c T ip_napt_enable_netif

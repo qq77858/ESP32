@@ -1,0 +1,6 @@
+Original image header {'magic': 233, 'segments': 5, 'flash_mode': 2, 'flash_size_speed': 47, 'chip_id': 9, 'min_rev_legacy': 0, 'min_rev': 0, 'max_rev': 65535, 'hash_appended': 1}
+Candidate image header {'magic': 233, 'segments': 5, 'flash_mode': 2, 'flash_size_speed': 47, 'chip_id': 9, 'min_rev_legacy': 0, 'min_rev': 0, 'max_rev': 65535, 'hash_appended': 1}
+Original partition table exactly matches: SHA-256 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1
+Original boot_app0 contents exactly match
+OTA byte count: 979728 / 1310720, remaining 330992
+Static compatibility only; physical boot/OTA on original v1.2.0 not verified.

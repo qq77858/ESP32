@@ -1,0 +1,139 @@
+{
+  "status": "CHECKS_PASSED_WITH_EXPLICIT_UNTESTED_SCOPE",
+  "checks": [
+    {
+      "check": "synthetic_parser_selftest",
+      "status": "PASS",
+      "details": {
+        "synthetic_positive": 3,
+        "synthetic_negative": 10,
+        "scope": "host parser self-tests only; no firmware executable/tested"
+      }
+    },
+    {
+      "check": "static_source_contracts",
+      "status": "PASS",
+      "details": {
+        "napt_api_mentioned": true,
+        "napt_build_gate_mentioned": true,
+        "source_files": 10,
+        "management_routes_checked": 9
+      }
+    },
+    {
+      "check": "baseline_partition_csv",
+      "status": "PASS",
+      "details": {
+        "entries": 6
+      }
+    },
+    {
+      "check": "actual_partition_binary",
+      "status": "PASS",
+      "details": {
+        "entry_count": 6,
+        "ota_slot_bytes": 1310720,
+        "partition_md5": "verified"
+      }
+    },
+    {
+      "check": "actual_ota_image",
+      "status": "PASS",
+      "details": {
+        "image_bytes": 979728,
+        "segments": 5,
+        "chip": "esp32s3",
+        "checksum": "verified",
+        "appended_sha256": "verified"
+      }
+    },
+    {
+      "check": "actual_factory_layout",
+      "status": "PASS",
+      "details": {
+        "factory_bytes": 1045264,
+        "bootloader": {
+          "image_bytes": 18928,
+          "segments": 4,
+          "chip": "esp32s3",
+          "checksum": "verified",
+          "appended_sha256": "verified"
+        },
+        "partitions": {
+          "entry_count": 6,
+          "ota_slot_bytes": 1310720,
+          "partition_md5": "verified"
+        },
+        "app_offset": "0x10000"
+      }
+    },
+    {
+      "check": "native_esp32_compile",
+      "status": "NOT_RUN",
+      "reason": "run the actual Arduino CLI build and retain compiler logs separately"
+    },
+    {
+      "check": "esp32_wifi_napt",
+      "status": "NOT_RUN",
+      "reason": "requires physical ESP32-S3 plus controlled AP/client"
+    },
+    {
+      "check": "esp32_web_ota",
+      "status": "NOT_RUN",
+      "reason": "requires controlled device and power-cycle tests"
+    },
+    {
+      "check": "browser_rendering",
+      "status": "NOT_RUN",
+      "reason": "requires actual firmware UI/browser test"
+    },
+    {
+      "check": "release_sha256_manifest",
+      "status": "PASS",
+      "details": {
+        "WiFiRepeater-v1.0.0-OTA.bin": "e530f6f95b0a659d5fd21a49a42edebf05c1d4a46848058f330d1254d59f52c1",
+        "WiFiRepeater-v1.0.0-factory.bin": "016f3b9ec57389a393d99f2984f98e1f8ae2cbfe2e82f9cd960996403ddf1727"
+      }
+    },
+    {
+      "check": "build_source_manifest",
+      "status": "PASS",
+      "details": {
+        "source_files": 10,
+        "matches_all_current_files": true
+      }
+    },
+    {
+      "check": "byte_compare_generated_partition_and_ota",
+      "status": "PASS",
+      "details": {
+        "partition_bytes": 3072,
+        "original_factory_partition_sector_identical": true,
+        "original_factory_boot_app0_identical": true,
+        "release_ota_equals_native_compile_ota": true
+      }
+    },
+    {
+      "check": "actual_sdk_and_elf_napt_evidence",
+      "status": "PASS",
+      "details": {
+        "sdk_config_IP_FORWARD": 1,
+        "sdk_config_IPV4_NAPT": 1,
+        "native_elf_symbols": [
+          "APClass::enableNAPT(bool)",
+          "esp_netif_napt_enable",
+          "ip_napt_enable_netif"
+        ],
+        "scope": "verified build configuration and linked symbols, not physical packet forwarding"
+      }
+    },
+    {
+      "check": "host_ota_stream_gate_actual_new_image",
+      "status": "PASS",
+      "details": {
+        "compiled_and_run": true,
+        "scope": "actual rc1 image positive and malformed/truncated/wrong-chip/factory negative fixtures; actual SDK flash validation and reboot remain untested"
+      }
+    }
+  ]
+}

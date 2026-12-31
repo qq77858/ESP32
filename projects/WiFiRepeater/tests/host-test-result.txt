@@ -1,0 +1,3 @@
+PASS: authentic application structure and exact stream boundaries; factory, malformed, wrong-chip, no-digest, corrupt-XOR, truncation, trailing, oversized, and duplicate-extra input rejected. On-device SDK SHA256 verification remains required.
+PASS web route host checks: auth/CSRF, authenticated clients read, OTA gate, validation, JSON escapes, secure headers, 404
+PASS web UI VM: live status, DHCP/DNS/NVS flags, real client records and unavailable IP, NAT unavailable/conflict/offline, text-only SSID, scan guard, form validation, authenticated POST, firmware size/field/token, OTA progress/uncertainty
