@@ -1,0 +1,1 @@
+PASS: atomic record roundtrip, generic storage, replay after password change/new receipt, full history fail-closed, malformed record and password validation.

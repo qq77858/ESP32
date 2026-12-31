@@ -1,20 +1,63 @@
 #include "Security.h"
-#include <Preferences.h>
+#include "ProvisionRecord.h"
+#include <nvs.h>
+#include <nvs_flash.h>
 #include <esp_random.h>
 #include <bootloader_random.h>
 
+// A personalized build supplies an ignored header in its PRIVATE sketch copy.
+// A public/generic build contains neither macro nor any preset password.
+#ifdef __has_include
+#if __has_include("PrivateProvisioning.h")
+#include "PrivateProvisioning.h"
+#endif
+#endif
+#if defined(WR_INITIAL_ADMIN_PASSWORD) != defined(WR_PROVISION_ID)
+#error "Private provisioning requires both password and receipt ID"
+#endif
+
 namespace wr {
 namespace {
-bool isHexPassword(const String& s, size_t length) {
-  if (s.length() != length) return false;
-  for (size_t i = 0; i < s.length(); ++i) {
-    char c = s[i];
-    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+constexpr const char* SECURITY_NAMESPACE = "wr-sec";
+constexpr const char* ADMIN_RECORD_KEY = "admin_v2";
+constexpr const char* LEGACY_ADMIN_KEY = "admin";
+
+class ScopedNvs {
+ public:
+  explicit ScopedNvs(const char* name, nvs_open_mode_t mode) {
+    err = nvs_open(name, mode, &handle);
   }
-  return true;
+  ~ScopedNvs() { if (err == ESP_OK) nvs_close(handle); }
+  nvs_handle_t handle{};
+  esp_err_t err{};
+  ScopedNvs(const ScopedNvs&) = delete;
+  ScopedNvs& operator=(const ScopedNvs&) = delete;
+};
+
+enum class ReadResult { Found, Missing, Error };
+
+// Distinguish actual absence from wrong value type, truncation or storage
+// errors; malformed credential state must never turn into a fresh password.
+ReadResult readString(nvs_handle_t handle, const char* key, std::string& result,
+                      size_t maxLen) {
+  char buf[provisioning::MAX_RECORD_LEN + 1];
+  if (maxLen > provisioning::MAX_RECORD_LEN) return ReadResult::Error;
+  size_t length = maxLen + 1;
+  esp_err_t err = nvs_get_str(handle, key, buf, &length);
+  if (err == ESP_ERR_NVS_NOT_FOUND) return ReadResult::Missing;
+  if (err != ESP_OK || length == 0 || length > maxLen + 1 || buf[length-1] != '\0')
+    return ReadResult::Error;
+  result.assign(buf, length-1);
+  return ReadResult::Found;
 }
-bool validPassword(const String& s) {
-  return isHexPassword(s, 16) || isHexPassword(s, 32);
+
+bool saveAndVerify(nvs_handle_t handle, const char* key, const std::string& value,
+                   size_t maxLen) {
+  if (value.empty() || value.size() > maxLen ||
+      nvs_set_str(handle, key, value.c_str()) != ESP_OK ||
+      nvs_commit(handle) != ESP_OK) return false;
+  std::string actual;
+  return readString(handle, key, actual, maxLen) == ReadResult::Found && actual == value;
 }
 
 String randomHex128() {
@@ -48,35 +91,81 @@ bool Security::begin() {
   password_ = "";
   csrf_ = "";
 
-  // Preserve the exact known credential across OTA transitions from the v1.2.0
-  // LD2410C app. NEVER alter its namespace; the old app may be booted again.
-  Preferences oldPrefs;
-  if (oldPrefs.begin("radar", true)) {
-    const String inherited = oldPrefs.getString("admin", "");
-    oldPrefs.end();
-    if (isHexPassword(inherited, 16)) password_ = inherited;
-  }
+  ScopedNvs prefs(SECURITY_NAMESPACE, NVS_READWRITE);
+  if (prefs.err != ESP_OK) return false;
 
-  if (!validPassword(password_)) {
-    Preferences prefs;
-    if (!prefs.begin("wr-sec", false)) return false;
-    password_ = prefs.getString("admin", "");
-    if (!isHexPassword(password_, 32)) {
-      password_ = randomHex128();
-      if (!isHexPassword(password_, 32) ||
-          prefs.putString("admin", password_) != password_.length() ||
-          prefs.getString("admin", "") != password_) {
-        prefs.end();
-        password_ = "";
-        return false;
-      }
-      generated_ = true;
-    }
-    prefs.end();
+  provisioning::Record record;
+  std::string encoded;
+  const ReadResult readRecord = readString(
+      prefs.handle, ADMIN_RECORD_KEY, encoded, provisioning::MAX_RECORD_LEN);
+  if (readRecord == ReadResult::Error ||
+      (readRecord == ReadResult::Found && !provisioning::decode(encoded, record)))
+    return false; // fail closed; never replace an unreadable custom credential
+
+#if defined(WR_INITIAL_ADMIN_PASSWORD) && defined(WR_PROVISION_ID)
+  // Use explicit sizes so accidental embedded NUL in a C literal is rejected.
+  // Do not print the private password, ID, or NVS content during provisioning.
+  static const char requestedPassword[] = WR_INITIAL_ADMIN_PASSWORD;
+  static const char requestedId[] = WR_PROVISION_ID;
+  const std::string requested(requestedPassword, sizeof(requestedPassword)-1);
+  const std::string id(requestedId, sizeof(requestedId)-1);
+  const provisioning::ProvisionResult provision = provisioning::apply(record, id, requested);
+  if (provision == provisioning::ProvisionResult::Apply) {
+    // Credential and receipts commit as ONE NVS entry. An interrupted boot
+    // can retry the same ID if no record was committed; it won't override
+    // a later change after the receipt is committed.
+    if (!provisioning::encode(record, encoded) ||
+        !saveAndVerify(prefs.handle, ADMIN_RECORD_KEY, encoded, provisioning::MAX_RECORD_LEN))
+      return false;
+    generated_ = true;
+  } else if (provision != provisioning::ProvisionResult::AlreadyApplied) {
+    return false; // invalid private input or full receipt history
   }
+  password_ = String(record.password.c_str());
+#else
+  if (readRecord == ReadResult::Found) {
+    // Prior custom provisioning takes precedence over an old radar credential.
+    password_ = String(record.password.c_str());
+  } else {
+    // Preserve known RC1 behavior only when no custom record exists.
+    // Never write anything to the legacy LD2410C namespace.
+    ScopedNvs oldPrefs("radar", NVS_READONLY);
+    std::string inherited;
+    if (oldPrefs.err == ESP_OK) {
+      const ReadResult oldRead = readString(oldPrefs.handle, LEGACY_ADMIN_KEY, inherited, 63);
+      if (oldRead == ReadResult::Error) return false;
+      if (oldRead == ReadResult::Found && !provisioning::lowercaseHex(inherited, 16))
+        return false;
+      if (oldRead == ReadResult::Found) password_ = String(inherited.c_str());
+    } else if (oldPrefs.err != ESP_ERR_NVS_NOT_FOUND) {
+      return false;
+    }
+    if (!password_.length()) {
+      // The pre-RC2 generic firmware stores its 32-hex random password here.
+      std::string existing;
+      const ReadResult oldRandom = readString(prefs.handle, LEGACY_ADMIN_KEY, existing, 63);
+      if (oldRandom == ReadResult::Error) return false;
+      if (oldRandom == ReadResult::Found) {
+        if (!provisioning::lowercaseHex(existing, 32)) return false;
+        password_ = String(existing.c_str());
+      } else {
+        password_ = randomHex128();
+        existing.assign(password_.c_str(), password_.length());
+        if (!provisioning::lowercaseHex(existing, 32) ||
+            !saveAndVerify(prefs.handle, LEGACY_ADMIN_KEY, existing, 63)) {
+          password_ = "";
+          return false;
+        }
+        generated_ = true;
+      }
+    }
+  }
+#endif
 
   csrf_ = randomHex128();
-  ready_ = validPassword(password_) && isHexPassword(csrf_, 32);
+  ready_ = provisioning::validPassword(std::string(password_.c_str(), password_.length())) &&
+           provisioning::lowercaseHex(std::string(csrf_.c_str(), csrf_.length()), 32);
+
   return ready_;
 }
 

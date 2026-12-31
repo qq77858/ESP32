@@ -3,3 +3,7 @@ build-output/
 build/
 __pycache__/
 *.pyc
+
+# Private personalized provisioning inputs and output must never enter Git.
+source/WiFiRepeater/PrivateProvisioning.h
+private-build/
