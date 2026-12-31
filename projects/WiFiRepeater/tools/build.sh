@@ -31,6 +31,7 @@ build_dir="${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/wifi-repeater-build.XXXXXX"
 # Do not overwrite already issued release or build files.
 if [[ -e "$out" ]]; then echo "OUT_DIR exists; choose a new directory: $out" >&2; exit 1; fi
 [[ -f "$SKETCH/$appstem" ]] || { echo "Missing sketch: $SKETCH/$appstem" >&2; exit 1; }
+python3 "$SCRIPT_DIR/generate-web-gzip.py" --source "$SKETCH/WebUi.cpp" --check
 [[ -f "$old_app" && -f "$old_factory" && -f "$base_dir/SHA256SUMS.txt" ]] || { echo "Missing original reference images and checksums: $base_dir" >&2; exit 1; }
 [[ -x "$esp" ]] || { echo "Pinned esptool executable absent: $esp" >&2; exit 1; }
 [[ -f "$core_dir/tools/partitions/boot_app0.bin" ]] || { echo "Pinned Arduino core files are absent" >&2; exit 1; }

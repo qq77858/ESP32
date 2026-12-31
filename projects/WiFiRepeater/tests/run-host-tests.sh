@@ -8,8 +8,8 @@ source="$project/source/WiFiRepeater"
 g++ -std=c++11 -Wall -Wextra -Werror -pedantic -I "$source" "$project/tests/ota_image_gate_test.cpp" -o "$work/ota-test"
 "$work/ota-test" "$base/LD2410C-v1.2.0-OTA.bin" "$base/LD2410C-v1.2.0-factory.bin"
 # Only the controller is compiled here against designated host test doubles.
-cp "$source/WebUi.h" "$source/WebUi.cpp" "$work/"
-g++ -std=c++11 -Wall -Wextra -Werror -I"$project/tests/web/stubs" -I"$work" "$work/WebUi.cpp" "$project/tests/web/routes_test.cpp" -o "$work/web-routes-test"
+cp "$source/WebUi.h" "$source/WebUi.cpp" "$source/WebEncoding.h" "$source/WebPageGzip.h" "$work/"
+g++ -std=c++11 -Wall -Wextra -Werror -I"$project/tests/web/stubs" -I"$work" "$work/WebUi.cpp" "$project/tests/web/routes_test.cpp" -o "$work/web-routes-test" -lz
 "$work/web-routes-test"
 node "$project/tests/web/ui_test.cjs"
 # Provisioning policy uses fake fixture passwords only; records remain JSON-safe.

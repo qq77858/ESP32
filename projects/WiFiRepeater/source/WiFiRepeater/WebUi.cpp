@@ -3,10 +3,17 @@
 #include "Security.h"
 #include "Ota.h"
 #include <Arduino.h>
+#include "WebEncoding.h"
+#include "WebPageGzip.h"
+#include <miniz.h>
+#include <esp_rom_crc.h>
+#include <stdlib.h>
 
 namespace wr {
 namespace {
 
+// Canonical uncompressed HTML for generation and tests, never linked into the firmware.
+#if 0
 const char PAGE[] PROGMEM = R"WEB(
 <!doctype html>
 <html lang="zh-CN">
@@ -386,6 +393,7 @@ initialize();
 </body>
 </html>
 )WEB";
+#endif
 
 void headers(WebServer& server, bool html=false) {
     server.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
@@ -395,6 +403,52 @@ void headers(WebServer& server, bool html=false) {
     server.sendHeader("Referrer-Policy", "no-referrer");
     if (html)
         server.sendHeader("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+}
+
+// Serve exactly the compiled gzip page if the requester accepts it. Otherwise
+// inflate the immutable embedded stream into an exact-size temporary heap buffer.
+// Both buffers are on heap: a tinfl_decompressor can exceed the Arduino loop stack.
+void servePage(WebServer& server) {
+    headers(server,true);
+    server.sendHeader("Vary","Accept-Encoding");
+    const String accept=server.header("Accept-Encoding");
+    const PageEncoding selected=selectPageEncoding(accept.c_str());
+    if(selected==PageEncoding::NotAcceptable){
+        server.send(406,"text/plain; charset=utf-8","");
+        return;
+    }
+    if(selected==PageEncoding::Gzip){
+        server.sendHeader("Content-Encoding","gzip");
+        server.send_P(200,"text/html; charset=utf-8",
+                      reinterpret_cast<PGM_P>(WEB_PAGE_GZIP),sizeof(WEB_PAGE_GZIP));
+        return;
+    }
+    // No raw HTML copy in flash. IDF ROM supports raw DEFLATE. Avoid
+    // tinfl_decompress_mem_to_mem's large stack local on Arduino.
+    uint8_t* plain=static_cast<uint8_t*>(malloc(WEB_PAGE_HTML_SIZE));
+    tinfl_decompressor* decoder=static_cast<tinfl_decompressor*>(malloc(sizeof(tinfl_decompressor)));
+    if(!plain||!decoder){
+        free(decoder);
+        free(plain);
+        server.sendHeader("Retry-After","1");
+        server.send(503,"text/plain; charset=utf-8","Insufficient memory for uncompressed page; retry or use a gzip-capable client.");
+        return;
+    }
+    tinfl_init(decoder);
+    size_t compressed=WEB_PAGE_DEFLATE_SIZE, expanded=WEB_PAGE_HTML_SIZE;
+    const tinfl_status rc=tinfl_decompress(decoder,WEB_PAGE_GZIP+10,&compressed,plain,plain,&expanded,
+                                           TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    free(decoder);
+    if(rc!=TINFL_STATUS_DONE||compressed!=WEB_PAGE_DEFLATE_SIZE||expanded!=WEB_PAGE_HTML_SIZE||
+       esp_rom_crc32_le(0,plain,uint32_t(expanded))!=WEB_PAGE_CRC32){
+        free(plain);
+        server.send(500,"text/plain; charset=utf-8","Embedded page integrity check failed.");
+        return;
+    }
+    server.setContentLength(WEB_PAGE_HTML_SIZE);
+    server.send(200,"text/html; charset=utf-8","");
+    server.sendContent(reinterpret_cast<const char*>(plain),expanded);
+    free(plain);
 }
 
 void json(WebServer& server,int status,const String& body) {
@@ -450,8 +504,7 @@ void registerWebRoutes(WebServer& server,Network& network,Security& security,Ota
     // Captures refer to caller-owned persistent firmware globals, not temporaries.
     server.on("/",HTTP_GET,[&server,&security](){
         if(!security.require(server))return;
-        headers(server,true);
-        server.send_P(200,"text/html; charset=utf-8",PAGE);
+        servePage(server);
     });
     server.on("/api/session",HTTP_GET,[&server,&security](){
         if(!security.require(server))return;

@@ -1,0 +1,11 @@
+PASS: authentic application structure and exact stream boundaries; factory, malformed, wrong-chip, no-digest, corrupt-XOR, truncation, trailing, oversized, and duplicate-extra input rejected. On-device SDK SHA256 verification remains required.
+PASS web route host checks: auth/CSRF, gzip and identity byte-equal page, encoding q negotiation, authenticated clients read, OTA gate, Tx power range, password mutation auth and result mapping, validation, JSON escapes, secure headers, 404
+PASS gzip-decoded web UI VM: live status, DHCP/DNS/NVS flags, real client records and unavailable IP, NAT unavailable/conflict/offline, power limits/status, admin password form/reauth/unknown outcome, text-only SSID, scan guard, form validation, authenticated POST, firmware size/field/token, OTA progress/uncertainty
+PASS: atomic record roundtrip, generic storage, replay after password change/new receipt, full history fail-closed, malformed record and password validation.
+PASS: current credential, validation, live entropy, one-record commit, receipt replay, old Basic/CSRF rejection, NVS set/commit/readback uncertainty fail-closed, record disappearance.
+PASS: current credential, validation, live entropy, one-record commit, receipt replay, old Basic/CSRF rejection, NVS set/commit/readback uncertainty fail-closed, record disappearance.
+PASS: generic record precedence / legacy compatibility / RC1 random recovery / cold reboot / corrupt and commit-failure fail-closed
+PASS: generic password-change migration, RF requirement, exact token/auth revocation, unchanged AP/legacy state, committed-readback uncertainty and lost-record fail closed
+PASS: private fixture provisioning / commit-readback failure / old-image replay / receipt-full / corrupt record / legacy read-only
+PASS: private change preserves receipts and AP/legacy state; old auth/token revoked; repeated RNG and failed commit rejected; same personalized image retains new password
+PASS tx power policy: only four presets, quarter dBm, 11-to-20, lower readback, above-request rejection, unavailable

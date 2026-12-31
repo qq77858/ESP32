@@ -23,7 +23,7 @@ void pollLocalConsole() {
         if (!webReady || !security.ready()) {
           Serial.println("{\"ready\":false}");
         } else {
-          Serial.printf("{\"version\":\"1.0.0-rc3\",\"admin_user\":\"%s\",\"setup_password\":\"%s\"}\n",
+          Serial.printf("{\"version\":\"1.0.0-rc4\",\"admin_user\":\"%s\",\"setup_password\":\"%s\"}\n",
                         security.adminUser().c_str(), security.setupPassword().c_str());
           Serial.println(network.statusJson());
         }
@@ -48,12 +48,12 @@ void setup() {
     Serial.println("WiFiRepeater: network initialization failed; Web disabled");
     return;
   }
-  const char* keys[] = {"X-CSRF-Token", "X-OTA-Token", "X-Firmware-Size"};
+  const char* keys[] = {"X-CSRF-Token", "X-OTA-Token", "X-Firmware-Size", "Accept-Encoding"};
   server.collectHeaders(keys, sizeof(keys) / sizeof(keys[0]));
   wr::registerWebRoutes(server, network, security, ota);
   server.begin();
   webReady = true;
-  Serial.println(network.apReady() ? "WiFiRepeater 1.0.0-rc3: local management ready; send info over USB." : "WiFiRepeater 1.0.0-rc3: AP startup deferred; recovery will retry.");
+  Serial.println(network.apReady() ? "WiFiRepeater 1.0.0-rc4: local management ready; send info over USB." : "WiFiRepeater 1.0.0-rc4: AP startup deferred; recovery will retry.");
 }
 
 void loop() {

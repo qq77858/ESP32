@@ -1,0 +1,53 @@
+{
+  "status": "CHECKS_PASSED_WITH_EXPLICIT_UNTESTED_SCOPE",
+  "checks": [
+    {
+      "check": "gzip_exact_byte_equivalence",
+      "status": "PASS",
+      "details": {
+        "baseline_commit": "0907b8f6de49bbfb16f9f9008312f20b5455cf88",
+        "raw_bytes": 35611,
+        "raw_sha256": "a7bbccb26bbcf62d49fa266606aa805ea092e9027f50b96cd8d2239d6c79ce74",
+        "gzip_bytes": 11852,
+        "gzip_sha256": "dc49de72554b6d7fb76a47c623bf93900d59e676f252cde699368fbbdd90b637",
+        "static_asset_saved_bytes": 23759,
+        "compression_percent": 66.72,
+        "scope": "static asset bytes only, not whole firmware"
+      }
+    },
+    {
+      "check": "generic_source_invariants",
+      "status": "PASS",
+      "details": {
+        "unchanged_non_UI_files": 10,
+        "non_root_route_suffix_identical": true,
+        "raw_literal_only_in_disabled_canonical_block": true,
+        "root_auth_header_markers": "present, route behavior requires host test"
+      }
+    },
+    {
+      "check": "inflated_RC3_VM",
+      "status": "PASS",
+      "details": {
+        "exit_code": 0,
+        "scope": "existing RC3 VM mock browser tests on exact decompressed gzip page",
+        "result": "PASS web UI VM: live status, DHCP/DNS/NVS flags, real client records and unavailable IP, NAT unavailable/conflict/offline, power limits/status, admin password form/reauth/unknown outcome, text-only SSID, scan guard, form validation, authenticated POST, firmware size/field/token, OTA progress/uncertainty"
+      }
+    },
+    {
+      "check": "actual_authenticated_http_route_and_negotiation",
+      "status": "NOT_RUN",
+      "reason": "run host route test and observe real ESP32/browser requests"
+    },
+    {
+      "check": "actual_firmware_size_and_partition",
+      "status": "NOT_RUN",
+      "reason": "run native Arduino build and actual binary image checks"
+    },
+    {
+      "check": "device_OTA_and_live_NAPT",
+      "status": "NOT_RUN",
+      "reason": "physical device required"
+    }
+  ]
+}
