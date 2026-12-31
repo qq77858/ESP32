@@ -164,7 +164,7 @@ def source_contracts(root):
     require(web and ota and sec, "expected WebUi/Ota/Security modules missing")
     routes = list(re.finditer(r'server\.on\s*\(\s*"([^"]+)"\s*,\s*HTTP_(GET|POST)\s*,[^\n]*\{([^}]*?)(?=\n)', web))
     expected = {("GET","/"),("GET","/api/session"),("GET","/api/status"),("GET","/api/profiles"),
-                ("GET","/api/scan"),("GET","/api/clients"),("POST","/api/profiles"),("POST","/api/profiles/remove"),("POST","/api/ap"),("POST","/api/tx-power"),("POST","/api/admin-password")}
+                ("GET","/api/scan"),("GET","/api/clients"),("POST","/api/profiles"),("POST","/api/profiles/connect"),("POST","/api/profiles/remove"),("POST","/api/ap"),("POST","/api/tx-power"),("POST","/api/admin-password")}
     found = {(m.group(2),m.group(1)) for m in routes}
     require(found == expected and len(routes)==len(expected), "unexpected/missing/duplicate registered management routes")
     for route in routes:

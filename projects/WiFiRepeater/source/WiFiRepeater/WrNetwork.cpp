@@ -117,7 +117,8 @@ bool Network::begin(const String& defaultApPassword){
     else txPowerError_="invalid_saved_tx_power";
   }else if(!storageReady_)txPowerError_="storage_unavailable";
   WiFi.persistent(false);WiFi.setAutoReconnect(false);
-  uint32_t now=millis();retryAt_=now;apRetryAt_=now;routeRetryAt_=now;
+  uint32_t now=millis();reconnect_.reset(now);stationQuietUntil_=now;apRetryAt_=now;routeRetryAt_=now;
+  autoScanPending_=cfg_.count>1;
   bool started=startAp();
   if(started&&error_.length()==0&&!WR_NAPT)error_="napt_unavailable";
   if(!started)apRetryAt_=now+5000;
@@ -138,34 +139,73 @@ bool Network::startAp(){
   apStarted_=true;routeRetryAt_=millis();scheduleTxPower(millis());return true;
 }
 
-bool Network::connected(){return WiFi.status()==WL_CONNECTED&&nonzero(WiFi.localIP());}
+bool Network::connected(){
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3,1,3)
+  if(!WiFi.STA.connected()||!WiFi.STA.hasIP())return false;
+#endif
+  if(WiFi.status()!=WL_CONNECTED||!nonzero(WiFi.localIP()))return false;
+  // During profile mutation, the active index no longer necessarily denotes
+  // the same SSID. Keep this predicate about real connectivity; tick gates
+  // promotion/NAPT separately against the intended profile.
+  return true;
+}
 bool Network::disableNat(){
 #if WR_NAPT
-  if((nat_||natUnknown_)&&!WiFi.AP.enableNAPT(false)){nat_=false;natUnknown_=true;error_="napt_disable_failed";WiFi.disconnect(false,false);return false;}
+  if((nat_||natUnknown_)&&!WiFi.AP.enableNAPT(false)){nat_=false;natUnknown_=true;error_="napt_disable_failed";cancelStation(millis());return false;}
 #endif
   nat_=false;natUnknown_=false;return true;
 }
+bool Network::cancelStation(uint32_t now){
+  // Arduino 3.1.3 STA.disconnect() short-circuits if not associated yet.
+  // Cancel an in-flight connection even during scan/authentication; otherwise
+  // a new profile or manual scan can collide with the old driver's attempt.
+  const esp_err_t rc=esp_wifi_disconnect();
+  stationQuiet_=(rc==ESP_OK||rc==ESP_ERR_WIFI_NOT_CONNECT||
+                 rc==ESP_ERR_WIFI_NOT_INIT||rc==ESP_ERR_WIFI_NOT_STARTED);
+  stationQuietUntil_=now+(stationQuiet_?ReconnectPolicy::kSettleMs:1000);
+  if(!stationQuiet_)error_="station_cancel_failed";
+  return stationQuiet_;
+}
 void Network::stopStation(){
   const bool txTransition=connecting_||hadLan_||nat_||natUnknown_;
-  disableNat();WiFi.disconnect(false,false);connecting_=false;hadLan_=false;dnsReady_=false;
+  disableNat();cancelStation(millis());connecting_=false;hadLan_=false;dnsReady_=false;
   lastIp_=ZERO;lastMask_=ZERO;lastGateway_=ZERO;lastDns_=ZERO;
   if(txTransition)scheduleTxPower(millis());
 }
 void Network::startStation(uint32_t n){
-  if(!cfg_.count||!apStarted_||WR_UNSAFE_FORWARD)return;
+  if(!cfg_.count||!apStarted_||WR_UNSAFE_FORWARD||!stationQuiet_||
+     !due(n,stationQuietUntil_)||scanning_)return;
 #if WR_NAPT
   natUnknown_=true; // make reset mandatory before every fresh uplink
-  if(!disableNat()){retryAt_=n+5000;return;}
+  if(!disableNat()){reconnect_.defer(n,5000);return;}
 #endif
-  if(cursor_>=cfg_.count)cursor_=0;
-  WiFi.begin(cfg_.profiles[cursor_].ssid,cfg_.profiles[cursor_].password);
-  connecting_=true;startedAt_=n;error_="connecting";scheduleTxPower(n);
+  uint8_t cursor=reconnect_.cursor();
+  if(cursor>=cfg_.count){reconnect_.reset(n);cursor=0;}
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3,1,3)
+  // Unlike WiFi.begin(), this returns the actual driver start result rather
+  // than a status that may still describe the preceding connection.
+  if(!WiFi.STA.begin(false)){retryStation(millis(),"upstream_connect_failed");return;}
+  // Native association can precede GOT_IP (and therefore connected()).
+  // Cancel stale association before configuring the next saved credential.
+  if(WiFi.STA.connected()){cancelStation(millis());return;}
+  if(!WiFi.STA.connect(cfg_.profiles[cursor].ssid,cfg_.profiles[cursor].password)){
+    retryStation(millis(),"upstream_connect_failed");return;
+  }
+#else
+  WiFi.begin(cfg_.profiles[cursor].ssid,cfg_.profiles[cursor].password);
+#endif
+  connecting_=true;startedAt_=millis();error_="connecting";scheduleTxPower(startedAt_);
 }
 void Network::retryStation(uint32_t n,const char* reason){
-  stopStation();error_=reason;
-  if(cfg_.count)cursor_=uint8_t((cursor_+1)%cfg_.count);
-  if(failures_<5)++failures_;
-  retryAt_=n+(3000UL<<failures_);
+  const bool lost=(hadLan_||nat_)&&strcmp(reason,"upstream_disconnected")==0;
+  stopStation();if(stationQuiet_)error_=reason;
+  if(lost){
+    reconnect_.lost(n,cfg_.count);
+    if(cfg_.count>1){
+      if(scanning_)autoScanActive_=true;
+      else autoScanPending_=true;
+    }
+  }else reconnect_.failure(n,cfg_.count);
 }
 
 bool Network::configureDns(IPAddress dns){
@@ -191,16 +231,26 @@ void Network::tick(){
   if(apStarted_&&!WiFi.softAPgetStationNum())leaseRenew_=false;
   if(apStarted_&&!apReady()){apStarted_=false;stopStation();apRetryAt_=now+5000;error_="ap_lost";}
   if(apPending_&&due(now,apDue_)&&!scanning_){apPending_=false;apRetryAt_=now;if(!startAp())apRetryAt_=now+5000;return;}
-  if(!apStarted_&&due(now,apRetryAt_)){apRetryAt_=now+5000;if(!startAp())return;}
+  if(!apStarted_&&!scanning_&&due(now,apRetryAt_)){apRetryAt_=now+5000;if(!startAp())return;}
   if(!apStarted_)return;
   tickTxPower(now);
   if(profilesPending_&&due(now,profilesDue_)&&!scanning_){
-    profilesPending_=false;stopStation();cursor_=0;failures_=0;retryAt_=now+300;
+    profilesPending_=false;stopStation();
+    reconnect_.reset(now,pendingCursor_,ReconnectPolicy::kSettleMs);
+    pendingCursor_=0;autoScanPending_=false;
     if(!cfg_.count)error_="no_upstream_profile";
     return;
   }
   if(WR_UNSAFE_FORWARD){error_="napt_unavailable";return;}
+  if(!stationQuiet_){
+    if(due(now,stationQuietUntil_))cancelStation(now);
+    return;
+  }
   if(connected()&&!connecting_&&!hadLan_){stopStation();return;}
+  if(connected()&&!profilesPending_&&
+     (reconnect_.cursor()>=cfg_.count||WiFi.SSID()!=String(cfg_.profiles[reconnect_.cursor()].ssid))){
+    retryStation(now,"upstream_ssid_mismatch");return;
+  }
   if(connected()){
     connecting_=false;
     IPAddress ip=WiFi.localIP(),mask=WiFi.subnetMask(),gw=WiFi.gatewayIP(),dns=WiFi.dnsIP(0);
@@ -231,44 +281,97 @@ void Network::tick(){
       if(!WiFi.AP.enableNAPT(true)){retryStation(now,"napt_enable_failed");return;}
       nat_=true;natUnknown_=false;
     }
-    if(nat_){failures_=0;error_="";}
+    if(nat_){reconnect_.success();error_="";}
 #else
-    failures_=0;error_="napt_unavailable";
+    reconnect_.success();error_="napt_unavailable";
 #endif
   }else if(hadLan_||nat_){retryStation(now,"upstream_disconnected");}
-  else if(connecting_){if(!scanning_&&uint32_t(now-startedAt_)>=15000)retryStation(now,"upstream_connection_timeout");}
-  else if(!scanning_&&!profilesPending_&&cfg_.count&&due(now,retryAt_))startStation(now);
+  else if(connecting_){
+    // The SDK can retry its very first failed association even when AutoReconnect
+    // is disabled. Do not interpret a stale/transient WL_* value as final.
+    if(!scanning_&&uint32_t(now-startedAt_)>=ReconnectPolicy::kAttemptMs)
+      retryStation(now,"upstream_connection_timeout");
+  }
+  // Launch queued scan only when neither configuration nor association can
+  // collide. Cache/coalesce polls, and allow the next station attempt after
+  // every scan (including failure) instead of endlessly rescanning.
+  if((scanQueued_||autoScanPending_)&&ReconnectPolicy::canScan(
+       apStarted_,connecting_,scanning_,apPending_||profilesPending_,
+       stationQuiet_&&due(now,stationQuietUntil_))){
+    startScan(now);return;
+  }
+  if(!connected()&&!connecting_&&!scanning_&&!profilesPending_&&!apPending_&&cfg_.count&&
+     stationQuiet_&&due(now,stationQuietUntil_)&&reconnect_.ready(now))startStation(now);
   else if(!cfg_.count&&error_.length()==0)error_="no_upstream_profile";
 }
 
+void Network::startScan(uint32_t now){
+  autoScanActive_=autoScanPending_;autoScanPending_=false;scanQueued_=false;
+  WiFi.scanDelete();int16_t r=WiFi.scanNetworks(true,false,false,200);
+  scanAt_=now;
+  if(r==WIFI_SCAN_FAILED){
+    autoScanActive_=false;scanError_="scan_start_failed";scanned_=true;
+    // Driver refused the scan; do not let trailing polls continuously retry.
+    stationQuietUntil_=now+ReconnectPolicy::kSettleMs;return;
+  }
+  scanning_=true;scanError_="";
+  updateScan(now);
+}
 void Network::updateScan(uint32_t now){
   if(!scanning_)return;
   int16_t n=WiFi.scanComplete();
-  if(n==WIFI_SCAN_RUNNING&&uint32_t(now-scanAt_)<18000)return;
+  bool timedOut=uint32_t(now-scanAt_)>=ReconnectPolicy::kScanMs;
+  if(n==WIFI_SCAN_RUNNING&&!timedOut)return;
+  if(n==WIFI_SCAN_RUNNING){
+    // scanComplete checks the SDK's SCANNING bit before its own timeout,
+    // and scanDelete cannot clear that bit. Explicitly stop the driver and
+    // give its asynchronous SCAN_DONE event a bounded settling interval.
+    // Do not start a newer scan or station attempt in this interval.
+    if(!scanStopping_){
+      esp_wifi_scan_stop();scanStopping_=true;scanStopAt_=now;return;
+    }
+    if(uint32_t(now-scanStopAt_)<1000)return;
+  }
   String list="[";
-  if(n>=0){
+  if(n>=0&&!scanStopping_){
     unsigned count=0;
-    for(int i=0;i<n&&i<256&&count<32;++i){
-      String s=WiFi.SSID(i);if(!ssidOk(s))continue;
+    int32_t visible[kProfiles];for(auto& value:visible)value=INT32_MIN;
+    for(int i=0;i<n&&i<256;++i){
+      String ssid=WiFi.SSID(i);if(!ssidOk(ssid))continue;
+      int32_t rssi=WiFi.RSSI(i);
+      if(autoScanActive_&&!profilesPending_&&!connected()){
+        bool secure=WiFi.encryptionType(i)!=WIFI_AUTH_OPEN;
+        for(unsigned j=0;j<cfg_.count;++j){
+          if(secure!=(cfg_.profiles[j].password[0]!=0))continue;
+          if(ssid==String(cfg_.profiles[j].ssid)&&rssi>visible[j])visible[j]=rssi;
+        }
+      }
+      if(count>=32)continue;
       if(count++)list+=',';
-      list+="{\"ssid\":";list+=quoted(s);list+=",\"rssi\":";list+=String(WiFi.RSSI(i));
+      list+="{\"ssid\":";list+=quoted(ssid);list+=",\"rssi\":";list+=String(rssi);
       list+=",\"secure\":";list+=jb(WiFi.encryptionType(i)!=WIFI_AUTH_OPEN);list+=",\"channel\":";list+=String(WiFi.channel(i));list+='}';
     }
+    if(autoScanActive_&&!profilesPending_&&!connected())
+      reconnect_.preferVisible(visible,cfg_.count);
     scanError_="";
-  }else{if(n==WIFI_SCAN_RUNNING)esp_wifi_scan_stop();scanError_="scan_failed";}
-  list+=']';scanCache_=list;WiFi.scanDelete();scanning_=false;scanned_=true;scanAt_=now;
+  }else{
+    scanError_="scan_failed";
+    // The driver may have finished before the queued SCAN_DONE event.
+    // Even on timeout, subsequent station connect proceeds only after
+    // explicit scan cancellation and this additional quiet interval.
+    esp_wifi_scan_stop();stationQuietUntil_=now+ReconnectPolicy::kSettleMs;
+  }
+  list+=']';scanCache_=list;WiFi.scanDelete();
+  scanning_=false;scanStopping_=false;autoScanActive_=false;scanned_=true;scanAt_=now;
 }
 String Network::scanJson(){
   uint32_t now=millis();updateScan(now);
-  if(!scanning_&&(!scanned_||uint32_t(now-scanAt_)>=15000)){
-    if(!apStarted_||connecting_||apPending_||profilesPending_){scanError_="network_busy";}
-    else {
-      WiFi.scanDelete();int16_t r=WiFi.scanNetworks(true,false,false,200);
-      if(r==WIFI_SCAN_FAILED){scanError_="scan_start_failed";scanned_=true;scanAt_=now;}
-      else{scanning_=true;scanError_="";scanAt_=now;updateScan(now);}
-    }
+  if(!scanning_&&!scanQueued_&&(!scanned_||uint32_t(now-scanAt_)>=ReconnectPolicy::kScanCacheMs)){
+    scanQueued_=true;scanError_="";
   }
-  String s="{\"scanning\":";s+=jb(scanning_);s+=",\"networks\":";s+=scanCache_;s+=",\"error\":";s+=quoted(scanError_);s+='}';return s;
+  String s="{\"scanning\":";s+=jb(scanning_||scanQueued_);
+  s+=",\"queued\":";s+=jb(scanQueued_);
+  s+=",\"networks\":";s+=scanCache_;s+=",\"error\":";s+=quoted(scanError_);s+='}';return s;
 }
 
 String Network::profilesJson(){
@@ -284,7 +387,7 @@ bool Network::upsertProfile(const String& ssid,const String& password){
   for(unsigned j=i;j>0;--j)next.profiles[j]=next.profiles[j-1];
   put(next.profiles[0].ssid,ssid);put(next.profiles[0].password,password);
   if(!save(next))return false;
-  profilesPending_=true;profilesDue_=millis()+1200;return true;
+  profilesPending_=true;pendingCursor_=0;profilesDue_=millis()+1200;return true;
 }
 bool Network::removeProfile(const String& ssid){
   unsigned i=0;for(;i<cfg_.count;++i)if(ssid==String(cfg_.profiles[i].ssid))break;
@@ -292,7 +395,19 @@ bool Network::removeProfile(const String& ssid){
   Config next=cfg_;for(unsigned j=i+1;j<next.count;++j)next.profiles[j-1]=next.profiles[j];
   --next.count;next.profiles[next.count]={};
   if(!save(next))return false;
-  profilesPending_=true;profilesDue_=millis()+1200;return true;
+  profilesPending_=true;pendingCursor_=0;profilesDue_=millis()+1200;return true;
+}
+bool Network::connectProfile(const String& ssid){
+  if(!ssidOk(ssid))return false;
+  for(uint8_t i=0;i<cfg_.count;++i){
+    if(ssid!=String(cfg_.profiles[i].ssid))continue;
+    if(!profilesPending_&&connected()&&WiFi.SSID()==ssid)return true;
+    // NVS remains unchanged. Manual choice wins the next attempt, and
+    // normal saved-profile fallback resumes if the selected AP is missing.
+    pendingCursor_=i;profilesPending_=true;profilesDue_=millis()+1200;
+    return true;
+  }
+  return false;
 }
 bool Network::setAp(const String& ssid,const String& password){
   if(!ssidOk(ssid)||!pwOk(password,false))return false;
@@ -372,6 +487,14 @@ String Network::statusJson(){
   String txErr=txPowerError_;
   if(!txRead&&txErr.length()==0)txErr="driver_read_failed";
   s+=",\"txPowerError\":";s+=quoted(txErr);
+  s+=",\"connectionState\":";
+  s+=quoted(!apStarted_?"ap_unavailable":profilesPending_?"switch_pending":lan?"connected":
+            connecting_?"connecting":!cfg_.count?"no_profile":
+            (scanning_||scanQueued_||autoScanPending_)?"scan_wait":"retry_wait");
+  uint8_t target=profilesPending_?pendingCursor_:reconnect_.cursor();
+  s+=",\"connectingSsid\":";
+  s+=quoted((profilesPending_||!lan)&&target<cfg_.count?String(cfg_.profiles[target].ssid):String(""));
+  s+=",\"retryInMs\":";s+=String(!lan&&!connecting_&&!profilesPending_&&cfg_.count?reconnect_.remaining(millis()):0);
   s+=",\"lastError\":";s+=quoted(error_);s+='}';return s;
 }
 

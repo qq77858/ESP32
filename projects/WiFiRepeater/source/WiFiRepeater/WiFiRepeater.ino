@@ -23,7 +23,7 @@ void pollLocalConsole() {
         if (!webReady || !security.ready()) {
           Serial.println("{\"ready\":false}");
         } else {
-          Serial.printf("{\"version\":\"1.0.0-rc4\",\"admin_user\":\"%s\",\"setup_password\":\"%s\"}\n",
+          Serial.printf("{\"version\":\"1.0.0-rc5\",\"admin_user\":\"%s\",\"setup_password\":\"%s\"}\n",
                         security.adminUser().c_str(), security.setupPassword().c_str());
           Serial.println(network.statusJson());
         }
@@ -53,7 +53,7 @@ void setup() {
   wr::registerWebRoutes(server, network, security, ota);
   server.begin();
   webReady = true;
-  Serial.println(network.apReady() ? "WiFiRepeater 1.0.0-rc4: local management ready; send info over USB." : "WiFiRepeater 1.0.0-rc4: AP startup deferred; recovery will retry.");
+  Serial.println(network.apReady() ? "WiFiRepeater 1.0.0-rc5: local management ready; send info over USB." : "WiFiRepeater 1.0.0-rc5: AP startup deferred; recovery will retry.");
 }
 
 void loop() {

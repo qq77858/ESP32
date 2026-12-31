@@ -1,0 +1,11 @@
+{
+  "html_bytes": 42679,
+  "gzip_bytes": 13692,
+  "html_sha256": "9f8f2bcfc71b58c7d297ca3a90b131ddd6f3fd137faedb483354e81781803541",
+  "gzip_sha256": "7233a1fe0fcda211b996809e4dea9c466346da22d64c0ec127560f2424a09cad",
+  "app_bytes": 982368,
+  "app_sha256": "f1eb804ec36489c78a43675d297c1bc81a53356f684edb99cdc518ac8fe981eb",
+  "plaintext_copies": 0,
+  "gzip_copies": 1,
+  "hardware_verified": false
+}

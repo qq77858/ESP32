@@ -47,7 +47,7 @@ input[type=text],input[type=password],input[type=file],select{display:block;widt
 input[type=checkbox]{width:18px;height:18px;margin-right:6px;vertical-align:middle}
 form .actions{margin-top:18px;display:flex;gap:9px;flex-wrap:wrap}.small{font-size:13px;color:#627588;margin-top:9px;overflow-wrap:anywhere}
 .stack{list-style:none;padding:0;margin:8px 0;display:grid;gap:8px}.stack li{display:flex;gap:12px;justify-content:space-between;align-items:center;border-top:1px solid #e4ebf0;padding:11px 0}
-.stack li div,.stack li span{min-width:0;overflow-wrap:anywhere}.stack li .ssid{font-weight:600}.stack li button{flex-shrink:0}
+.stack li div,.stack li span{min-width:0;overflow-wrap:anywhere}.stack li .ssid{font-weight:600}.stack li button{flex-shrink:0}.network-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex:0 0 auto;max-width:55%}.stack li .network-actions button{max-width:none}
 progress{width:100%;height:14px;margin:12px 0;accent-color:#1368a8}footer{font-size:12px;color:#63778b;text-align:center;margin-top:22px}
 [hidden]{display:none!important}@media(max-width:620px){header{align-items:start}header .badge{max-width:34%;font-size:12px}nav button{flex:0 0 auto;padding:12px 12px}.grid{grid-template-columns:1fr}.card{padding:16px}.stack li{gap:8px}.stack li button{max-width:40%;white-space:normal}.value{font-size:23px}}
 </style>
@@ -99,7 +99,8 @@ progress{width:100%;height:14px;margin:12px 0;accent-color:#1368a8}footer{font-s
   <div class="grid">
     <article class="card">
       <div class="row"><h2>附近网络</h2><button type="button" class="secondary" id="scan">扫描</button></div>
-      <p class="small">仅显示本设备扫描到的无线网络。扫描可能短暂影响转发。</p>
+      <p class="small">仅显示本设备扫描到的无线网络。扫描可能短暂影响转发；自动重连期间扫描可能需要等待。</p>
+      <p class="detail" id="wifiUpstreamStatus">等待设备报告上级网络状态。</p>
       <p class="small" id="scanStatus">点击扫描查找网络，也能手动填写隐藏的 SSID。</p>
       <ul class="stack" id="scanList"></ul>
     </article>
@@ -113,7 +114,7 @@ progress{width:100%;height:14px;margin:12px 0;accent-color:#1368a8}footer{font-s
         <div class="actions"><button class="primary" type="submit" id="saveProfile">保存网络</button></div>
       </form>
     </article>
-    <article class="card full"><h2>已保存网络</h2><p class="small">只显示 SSID。移除正在使用的配置可能暂时中断转发。</p><ul class="stack" id="profileList"></ul></article>
+    <article class="card full"><h2>已保存网络</h2><p class="small">设备会自动尝试已保存的网络。点击“连接”可立即请求使用已保存的密码；切换可能暂时中断转发。移除配置会停止使用该网络。</p><ul class="stack" id="profileList"></ul></article>
   </div>
 </section>
 <section id="ap" role="tabpanel" aria-labelledby="tab-ap" hidden>
@@ -181,7 +182,7 @@ progress{width:100%;height:14px;margin:12px 0;accent-color:#1368a8}footer{font-s
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const state={token:"",busy:false,scanPending:false,clientsPending:false,snapshot:null,apPrefilled:false,powerPrefilled:false,reauthRequired:false};
+const state={token:"",busy:false,scanPending:false,clientsPending:false,snapshot:null,apPrefilled:false,powerPrefilled:false,reauthRequired:false,savedProfiles:[],scanResults:null};
 const dash="—";
 function put(id,value){$(id).textContent=value===null||value===undefined||value===""?dash:String(value);}
 function notice(message,kind=""){const el=$("notice");el.textContent=message;el.className="status"+(kind?" "+kind:"");}
@@ -190,7 +191,7 @@ function button(label,cls,cb){const b=document.createElement("button");b.type="b
 function empty(list,text){list.replaceChildren();const li=document.createElement("li");li.textContent=text;list.appendChild(li);}
 function fitSsid(ssid){return typeof ssid==="string"&&new TextEncoder().encode(ssid).length>=1&&new TextEncoder().encode(ssid).length<=32&&!/[\u0000-\u001f\u007f]/.test(ssid);}
 function fitPass(password,open){return open?password==="":/^[\x20-\x7e]{8,63}$/.test(password);}
-function setBusy(b){state.busy=b;for(const id of ["scan","saveProfile","saveAp","saveTxPower","saveAdminPassword","upload"])$(id).disabled=b||!state.token;$("refreshClients").disabled=b||state.clientsPending||!state.token;document.querySelectorAll("button[data-delete]").forEach(el=>el.disabled=b||!state.token);}
+function setBusy(b){state.busy=b;for(const id of ["saveProfile","saveAp","saveTxPower","saveAdminPassword","upload"])$(id).disabled=b||!state.token;$("scan").disabled=b||state.scanPending||!state.token;$("refreshClients").disabled=b||state.clientsPending||!state.token;document.querySelectorAll("button[data-network-action]").forEach(el=>el.disabled=b||!state.token||el.dataset.current==="1");}
 function activate(panel){for(const tab of document.querySelectorAll("button[data-panel]")){const on=tab.dataset.panel===panel;tab.setAttribute("aria-selected",String(on));tab.tabIndex=on?0:-1;$(tab.dataset.panel).hidden=!on;}if(panel==="wifi"&&state.token)refreshProfiles().catch(report);if(panel==="overview"&&state.token)refreshClients();}
 for(const tab of document.querySelectorAll("button[data-panel]")){tab.addEventListener("click",()=>activate(tab.dataset.panel));tab.addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;const tabs=Array.from(document.querySelectorAll("button[data-panel]"));let i=tabs.indexOf(tab);i=e.key==="Home"?0:e.key==="End"?tabs.length-1:(i+(e.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length;e.preventDefault();activate(tabs[i].dataset.panel);tabs[i].focus();});}
 
@@ -208,11 +209,33 @@ async function api(path,options={}){
     return data;
   }finally{clearTimeout(timer);}
 }
-function report(e){notice(e&&e.message?e.message:"操作失败，请检查设备连接。","error");}
+const networkMessages={
+  connecting:"正在尝试连接上级 Wi-Fi，请稍候。",upstream_disconnected:"上级 Wi-Fi 已断开，设备将自动尝试已保存的网络。",upstream_connection_lost:"上级 Wi-Fi 已断开，设备将自动尝试已保存的网络。",upstream_no_ssid:"本次未发现目标网络，设备将继续尝试其他已保存网络。",upstream_connect_failed:"本次连接失败，设备将继续尝试已保存的网络。",station_cancel_failed:"正在等待无线模块释放旧连接，请稍候。",upstream_ssid_mismatch:"设备关联的网络与当前目标不一致，正在重新选择已保存网络。",upstream_connection_timeout:"上级 Wi-Fi 连接超时，设备将继续尝试已保存的网络。",no_upstream_profile:"尚未保存上级 Wi-Fi，请添加网络。",network_busy:"无线模块正在连接或应用设置，扫描暂时需要等待。",scan_failed:"扫描未完成，请稍后重试。",scan_start_failed:"暂时无法启动扫描，请稍后重试。",napt_unavailable:"当前固件未提供可用的 NAPT。",napt_disable_failed:"无法安全关闭转发，正在等待恢复。",napt_enable_failed:"无法启用转发，正在等待恢复。",ap_lost:"本机热点连接异常，正在等待恢复。",ap_start_failed:"本机热点启动失败，正在等待恢复。",invalid_upstream_mask:"上级网络子网掩码无效，无法转发。",subnet_conflict_no_safe_route:"检测到子网冲突，未找到安全的热点地址。",upstream_lost_during_ap_readdress:"调整热点地址时上级 Wi-Fi 已断开。",upstream_gateway_or_dns_missing:"上级网络未提供网关或 DNS，无法启用转发。",dhcp_dns_setup_failed:"无法设置热点 DHCP/DNS，正在等待恢复。",invalid_saved_config:"保存的网络配置无效。",storage_error:"保存网络配置失败。",storage_unavailable:"设备配置存储不可用。",profile_not_found:"该网络已不在保存列表，请刷新后重试。"
+};
+function networkMessage(code){return typeof code==="string"&&Object.prototype.hasOwnProperty.call(networkMessages,code)?networkMessages[code]:null;}
+function friendlyError(e){if(!e||!e.message)return "操作失败，请检查设备连接。";const known=networkMessage(e.message);if(known)return known;if(e.httpStatus===401)return "管理员登录已失效，请重新打开页面登录。";if(e.httpStatus===403)return "管理会话校验未通过，请重新打开页面登录。";if(e.httpStatus===429)return "请求过于频繁，请稍候再试。";if(e.httpStatus===503)return "设备暂时无法处理请求，请稍候再试。";if(e.name==="AbortError")return "设备响应超时，请先确认实际连接状态再试。";return e.message;}
+function report(e){notice(friendlyError(e),"error");}
+function upstreamDetail(s){
+  const target=typeof s.connectingSsid==="string"&&s.connectingSsid?"“"+s.connectingSsid+"”":"已保存网络";
+  const retry=typeof s.retryInMs==="number"&&s.retryInMs>0?"（约 "+Math.ceil(s.retryInMs/1000)+" 秒后再试）":"";
+  if(s.lan===true)return "当前已连接："+(s.ssid||"未知 SSID")+(s.connectionState==="switch_pending"?"；等待切换至"+target:"");
+  switch(s.connectionState){
+    case "connecting":return "正在连接"+target+"，请稍候。";
+    case "switch_pending":return "已请求切换至"+target+"，等待设备处理。";
+    case "scan_wait":return "无线模块正在扫描，扫描结束后将继续自动连接。";
+    case "retry_wait":return "等待自动尝试"+target+retry+"。";
+    case "no_profile":return "尚未保存上级 Wi-Fi，请添加网络。";
+    case "ap_unavailable":return "本机热点尚未就绪，暂无法连接上级 Wi-Fi。";
+    default:return networkMessage(s.lastError)||"当前上级 Wi-Fi 未连接。";
+  }
+}
 function render(s){
-  state.snapshot=s;
-  put("lanState",s.lan===true?"已连接":s.lan===false?"未连接":"状态未知");
-  put("lanSsid",s.ssid);
+  const prior=state.snapshot;state.snapshot=s;
+  const upstreamMessage=networkMessage(s.lastError);
+  put("lanState",s.lan===true?"已连接":s.connectionState==="connecting"||(!s.connectionState&&s.lastError==="connecting")?"连接中":s.connectionState==="retry_wait"?"等待重连":s.connectionState==="scan_wait"?"扫描中":s.connectionState==="switch_pending"?"等待切换":s.lan===false?"未连接":"状态未知");
+  put("lanSsid",s.lan===true?s.ssid:s.lan===false?upstreamDetail(s):dash);
+  put("wifiUpstreamStatus",upstreamDetail(s));
+  if(!prior||prior.lan!==s.lan||prior.ssid!==s.ssid){renderProfileRows();renderScanRows();}
   put("apState",s.ap===true?"已开启":s.ap===false?"未开启":"状态未知");
   put("apSsid",s.apSsid);put("currentAp",s.apSsid);
   put("clients",Number.isInteger(s.apClients)&&s.apClients>=0?s.apClients+" 台":dash);
@@ -224,7 +247,7 @@ function render(s){
   else if(s.subnetConflict===true){nat="未启用";desc="检测到子网冲突，需要处理后才能启用转发。";}
   else if(s.naptActive===true&&s.lan===true){nat="已启用";desc="上级连接及 NAPT 已启用，互联网仍需实测。";}
   else if(s.naptAvailable===true){nat="未启用";desc=s.lan===false?"等待连接上级 Wi-Fi。":"当前未报告转发已启用。";}
-  put("natState",nat);put("natDetail",desc);put("networkError",s.lastError||"无报告错误");
+  put("natState",nat);put("natDetail",desc);put("networkError",upstreamMessage||(s.lastError?"设备报告："+s.lastError:"无报告错误"));
   put("dnsReady",s.dnsReady===true?"已配置并校验（非外网测试）":s.dnsReady===false?"未确认就绪":"未报告");
   put("leaseRenewRequired",s.leaseRenewRequired===true?"建议终端重连热点以更新租约":s.leaseRenewRequired===false?"无续租提示":"未报告");
   put("storageReady",s.storageReady===true?"可用":s.storageReady===false?"不可用":"未报告");
@@ -242,9 +265,9 @@ function render(s){
   else put("txPowerMessage","显示的是驱动报告的配置上限，并非实测功率。");
   if(!state.powerPrefilled){if([11,15,18,20].includes(requested))$("powerChoice").value=String(requested);state.powerPrefilled=true;}
   if(!state.apPrefilled&&typeof s.apSsid==="string"){$("newApSsid").value=s.apSsid;state.apPrefilled=true;}
-  connection("设备已连接","ok");
+  connection("管理已连接","ok");
 }
-async function refreshStatus(){if(state.busy||!state.token||state.reauthRequired)return;try{const data=await api("/api/status");if(!state.reauthRequired)render(data);}catch(_){if(state.reauthRequired)return;connection("管理连接中断","error");put("lanState","状态未知");put("natState","状态未知");put("natDetail","实时状态无法读取。");put("apState","状态未知");for(const id of ["lanSsid","apSsid","clients","lanIp","gateway","dns","apIp","currentAp","currentApIp","rssi","networkError","dnsReady","leaseRenewRequired","storageReady","overviewPower","txPowerRequested","txPowerCurrent"])put(id,dash);put("txPowerMessage","管理连接中断，功率状态未知。");empty($("clientList"),"当前管理连接中断，终端列表已清空。");put("clientListStatus","连接中断，列表状态未知。");}}
+async function refreshStatus(){if(state.busy||!state.token||state.reauthRequired)return;try{const data=await api("/api/status");if(!state.reauthRequired)render(data);}catch(_){if(state.reauthRequired)return;connection("管理连接中断","error");put("lanState","状态未知");put("natState","状态未知");put("natDetail","实时状态无法读取。");put("apState","状态未知");for(const id of ["lanSsid","apSsid","clients","lanIp","gateway","dns","apIp","currentAp","currentApIp","rssi","networkError","dnsReady","leaseRenewRequired","storageReady","overviewPower","txPowerRequested","txPowerCurrent"])put(id,dash);put("txPowerMessage","管理连接中断，功率状态未知。");put("wifiUpstreamStatus","管理连接中断，上级状态未知。");state.snapshot=null;renderProfileRows();renderScanRows();empty($("clientList"),"当前管理连接中断，终端列表已清空。");put("clientListStatus","连接中断，列表状态未知。");}}
 async function refreshClients(){
   if(state.busy||state.clientsPending||!state.token)return;
   state.clientsPending=true;setBusy(state.busy);
@@ -282,31 +305,65 @@ async function refreshClients(){
 }
 $("refreshClients").addEventListener("click",refreshClients);
 function listNetworkItem(ssid,desc,action){const li=document.createElement("li");const text=document.createElement("div");const name=document.createElement("span");name.className="ssid";name.textContent=ssid||"（隐藏网络）";text.appendChild(name);if(desc){const detail=document.createElement("div");detail.className="small";detail.textContent=desc;text.appendChild(detail);}li.append(text,action);return li;}
+function isCurrent(ssid){return !!(state.snapshot&&state.snapshot.lan===true&&state.snapshot.ssid===ssid);}
+function networkButton(label,cls,cb,current=false){const b=button(label,cls,cb);b.dataset.networkAction="1";if(current)b.dataset.current="1";b.disabled=state.busy||!state.token||current;return b;}
+async function connectSaved(ssid){
+  if(state.busy||!state.token||state.reauthRequired||isCurrent(ssid)||!state.savedProfiles.includes(ssid))return;
+  await mutate("/api/profiles/connect",{ssid},"已请求连接“"+ssid+"”，使用已保存的密码。请查看上级 Wi-Fi 状态确认连接结果；管理连接可能短暂中断。");
+}
+function renderProfileRows(){
+  const list=$("profileList");list.replaceChildren();
+  if(!state.savedProfiles.length){empty(list,"尚未保存上级网络，或列表暂未取得。");return;}
+  for(const ssid of state.savedProfiles){
+    const actions=document.createElement("div");actions.className="network-actions";
+    const current=isCurrent(ssid);const connect=networkButton(current?"已连接":"连接","secondary",()=>connectSaved(ssid),current);
+    const del=networkButton("移除","danger",async()=>{if(state.busy||!state.token||!confirm("移除该配置："+ssid+"？可能中断上级网络连接。"))return;await mutate("/api/profiles/remove",{ssid},"网络配置已移除；设备将重新连接。");});
+    actions.append(connect,del);list.appendChild(listNetworkItem(ssid,isCurrent(ssid)?"已连接 · 已保存":"已保存",actions));
+  }
+}
 async function refreshProfiles(){
-  const data=await api("/api/profiles");if(state.reauthRequired)return;const list=$("profileList");list.replaceChildren();
+  const data=await api("/api/profiles");if(state.reauthRequired)return;
   const items=Array.isArray(data.profiles)?data.profiles:[];
-  if(!items.length){empty(list,"尚未保存上级网络。");return;}
-  items.forEach(item=>{if(!item||!fitSsid(item.ssid))return;const ssid=item.ssid;
-    const del=button("移除","danger",async()=>{if(state.busy||!confirm("移除该配置：" + ssid + "？可能中断上级网络连接。"))return;await mutate("/api/profiles/remove",{ssid}, "网络配置已移除；设备将重新连接。");});
-    del.dataset.delete="1";del.disabled=state.busy||!state.token;list.appendChild(listNetworkItem(ssid,"已保存",del));});
+  state.savedProfiles=items.filter(item=>item&&fitSsid(item.ssid)).map(item=>item.ssid);
+  renderProfileRows();renderScanRows();
+}
+function renderScanRows(){
+  if(state.scanResults===null)return;
+  const list=$("scanList");list.replaceChildren();
+  for(const n of state.scanResults){if(!n||!fitSsid(n.ssid))continue;
+    const saved=state.savedProfiles.includes(n.ssid);
+    const current=isCurrent(n.ssid);const choose=networkButton(saved?(current?"已连接":"连接"):"使用","secondary",()=>{
+      if(state.busy||!state.token||state.reauthRequired)return;
+      if(state.savedProfiles.includes(n.ssid))return connectSaved(n.ssid);
+      $("profileSsid").value=n.ssid;$("openNetwork").checked=n.secure===false;$("profilePass").value="";toggleOpen();$("profileSsid").focus();
+    },saved&&current);
+    const desc=(typeof n.rssi==="number"?n.rssi+" dBm":"信号未知")+" · "+(n.secure===true?"加密":n.secure===false?"开放":"安全状态未知")+(Number.isInteger(n.channel)?" · 信道 "+n.channel:"")+(isCurrent(n.ssid)?" · 已连接":saved?" · 已保存":"");
+    list.appendChild(listNetworkItem(n.ssid,desc,choose));
+  }
+  if(!list.childElementCount)empty(list,"未找到可显示的 SSID，可手动输入。");
 }
 async function scan(){
   if(state.busy||state.scanPending||!state.token)return;
   state.scanPending=true;$("scan").disabled=true;put("scanStatus","扫描中…");
-  const deadline=Date.now()+25000;
+  const deadline=Date.now()+40000;
   try{
     let data;
-    do{if(state.reauthRequired)return;data=await api("/api/scan",{guarded:true});if(state.reauthRequired)return;if(!data.scanning)break;await new Promise(resolve=>setTimeout(resolve,1200));}while(Date.now()<deadline);
+    do{
+      if(state.reauthRequired)return;
+      if(state.busy){put("scanStatus","当前正在处理其他操作；可稍后再次查看扫描结果。");return;}
+      data=await api("/api/scan",{guarded:true});if(state.reauthRequired)return;
+      if(state.busy){put("scanStatus","当前正在处理其他操作；可稍后再次查看扫描结果。");return;}
+      if(!data.scanning&&data.error!=="network_busy")break;
+      put("scanStatus",data.queued===true?"扫描请求已排队，等待当前连接尝试结束…":data.error==="network_busy"?networkMessages.network_busy:"扫描中…");
+      await new Promise(resolve=>setTimeout(resolve,1200));
+    }while(Date.now()<deadline);
+    if(data.error==="network_busy")throw Error("无线模块暂时繁忙，请稍后再次扫描；自动连接仍由设备处理。");
     if(data.scanning)throw Error("扫描未结束，请稍后再试。");
     if(data.error)throw Error(String(data.error));
-    const list=$("scanList");list.replaceChildren();const items=Array.isArray(data.networks)?data.networks:[];
-    items.forEach(n=>{if(!n||!fitSsid(n.ssid))return;
-      const choose=button("使用","secondary",()=>{$("profileSsid").value=n.ssid;$("openNetwork").checked=n.secure===false;$("profilePass").value="";toggleOpen();$("profileSsid").focus();});
-      const desc=(typeof n.rssi==="number"?n.rssi+" dBm":"信号未知")+" · "+(n.secure===true?"加密":n.secure===false?"开放":"安全状态未知")+(Number.isInteger(n.channel)?" · 信道 "+n.channel:"");
-      list.appendChild(listNetworkItem(n.ssid,desc,choose));});
-    if(!list.childElementCount)empty(list,"未找到可显示的 SSID，可手动输入。");
-    put("scanStatus",list.childElementCount?"扫描结束；可选择网络或手动配置。":"扫描结束。");
-  }catch(e){if(!state.reauthRequired){put("scanStatus",e.message);report(e);}}finally{state.scanPending=false;$("scan").disabled=state.busy||!state.token;}
+    state.scanResults=Array.isArray(data.networks)?data.networks:[];renderScanRows();
+    put("scanStatus","扫描结束；已保存网络可直接连接，其他网络可填写密码后保存。");
+  }catch(e){if(!state.reauthRequired)put("scanStatus",friendlyError(e)+(state.scanResults!==null?" 以下是上次扫描结果。":""));}
+  finally{state.scanPending=false;setBusy(state.busy);}
 }
 function toggleOpen(){const open=$("openNetwork").checked;const pass=$("profilePass");pass.disabled=open;pass.required=!open;if(open)pass.value="";}
 $("openNetwork").addEventListener("change",toggleOpen);
@@ -535,6 +592,15 @@ void registerWebRoutes(WebServer& server,Network& network,Security& security,Ota
             error(server,400,"SSID 或密码参数无效。");return;
         }
         if(!network.upsertProfile(ssid,pass)){error(server,409,"配置未保存；请检查容量或输入参数。");return;}
+        json(server,200,"{\"ok\":true}");
+    });
+    server.on("/api/profiles/connect",HTTP_POST,[&server,&network,&security,&ota](){
+        if(!guardMutation(server,security,ota))return;
+        String ssid;
+        if(server.args()!=1||!exactArgument(server,"ssid",ssid)||!validSsid(ssid)){
+            error(server,400,"SSID 参数无效。");return;
+        }
+        if(!network.connectProfile(ssid)){error(server,409,"未找到该已保存网络。");return;}
         json(server,200,"{\"ok\":true}");
     });
     server.on("/api/profiles/remove",HTTP_POST,[&server,&network,&security,&ota](){

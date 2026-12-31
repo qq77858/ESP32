@@ -26,7 +26,7 @@ int main(){
  WebServer s;Network n;Security sec;Ota ota;
  registerWebRoutes(s,n,sec,ota);
  assert(ota.registration==1);
- assert(s.routes.size()==11);
+ assert(s.routes.size()==12);
  sec.auth=false;
  s.acceptEncoding=String("gzip");
  s.call("/",HTTP_GET);assert(s.status==401&&s.sends==1&&!headerIs(s,"Content-Encoding","gzip"));s.acceptEncoding=String();
@@ -38,6 +38,7 @@ int main(){
  s.call("/api/ap",HTTP_POST);assert(s.status==401&&n.apChanges==0);
  s.call("/api/tx-power",HTTP_POST,{{"dbm","20"}});assert(s.status==401&&n.powerChanges==0);
  s.call("/api/admin-password",HTTP_POST,{{"current","dummyold"},{"replacement","dummynew"}});assert(s.status==401&&sec.passwordChanges==0);
+ s.call("/api/profiles/connect",HTTP_POST,{{"ssid","A"}});assert(s.status==401&&n.connects==0);
  sec.auth=true;
  s.call("/",HTTP_GET);assert(s.status==200&&s.mime.find("text/html")==0);
  assert(s.contentLength==WEB_PAGE_HTML_SIZE&&s.body.length()==WEB_PAGE_HTML_SIZE);
@@ -77,11 +78,13 @@ int main(){
  s.call("/api/ap",HTTP_POST,{{"ssid","R"},{"password","12345678"}});assert(s.status==403&&n.apChanges==0);
  s.call("/api/tx-power",HTTP_POST,{{"dbm","20"}});assert(s.status==403&&n.powerChanges==0);
  s.call("/api/admin-password",HTTP_POST,{{"current","dummyold"},{"replacement","dummynew"}});assert(s.status==403&&sec.passwordChanges==0);
+ s.call("/api/profiles/connect",HTTP_POST,{{"ssid","A"}});assert(s.status==403&&n.connects==0);
  sec.csrf=true;ota.uploading=true;
  s.call("/api/scan",HTTP_GET);assert(s.status==409&&n.scans==0);
  s.call("/api/ap",HTTP_POST,{{"ssid","R"},{"password","12345678"}});assert(s.status==409&&n.apChanges==0);
  s.call("/api/tx-power",HTTP_POST,{{"dbm","20"}});assert(s.status==409&&n.powerChanges==0);
  s.call("/api/admin-password",HTTP_POST,{{"current","dummyold"},{"replacement","dummynew"}});assert(s.status==409&&sec.passwordChanges==0);
+ s.call("/api/profiles/connect",HTTP_POST,{{"ssid","A"}});assert(s.status==409&&n.connects==0);
  ota.uploading=false;s.call("/api/scan",HTTP_GET);assert(s.status==200&&n.scans==1);
  s.call("/api/profiles",HTTP_POST,{{"ssid","A"},{"password","12345678"}});assert(s.status==200&&n.saves==1);
  assert(s.body.str()=="{\"ok\":true}");
@@ -92,6 +95,11 @@ int main(){
  s.call("/api/profiles",HTTP_POST,{{"ssid","AB\n"},{"password","12345678"}});assert(s.status==400&&n.saves==2);
  s.call("/api/ap",HTTP_POST,{{"ssid","R"},{"password",""}});assert(s.status==400&&n.apChanges==0);
  s.call("/api/ap",HTTP_POST,{{"ssid","R"},{"password","12345678"}});assert(s.status==200&&n.apChanges==1);
+ s.call("/api/profiles/connect",HTTP_POST,{{"ssid","A"}});assert(s.status==200&&n.connects==1&&n.name.str()=="A"&&n.saves==2);
+ s.call("/api/profiles/connect",HTTP_GET);assert(s.status==404&&n.connects==1);
+ s.call("/api/profiles/connect",HTTP_POST,{{"ssid","A"},{"password","secret123"}});assert(s.status==400&&n.connects==1);
+ s.call("/api/profiles/connect",HTTP_POST,{{"ssid","A"},{"ssid","B"}});assert(s.status==400&&n.connects==1);
+ s.call("/api/profiles/connect",HTTP_POST,{{"ssid",""}});assert(s.status==400&&n.connects==1);
  s.call("/api/profiles/remove",HTTP_POST,{{"ssid","A"}});assert(s.status==200&&n.removes==1);
  s.call("/api/tx-power",HTTP_POST,{{"dbm","20"}});assert(s.status==200&&n.powerChanges==1&&n.lastDbm==20);
  s.call("/api/tx-power",HTTP_POST,{{"dbm","15"}});assert(s.status==200&&n.powerChanges==2&&n.lastDbm==15);
@@ -121,6 +129,7 @@ int main(){
  verifyResult(PasswordChangeResult::STORAGE,503);
  verifyResult(PasswordChangeResult::NOT_READY,503);
  n.result=false;
+ s.call("/api/profiles/connect",HTTP_POST,{{"ssid","unknown"}});assert(s.status==409&&n.connects==2&&n.saves==2);
  s.call("/api/tx-power",HTTP_POST,{{"dbm","20"}});assert(s.status==409&&n.powerChanges==5);
  s.call("/api/profiles",HTTP_POST,{{"ssid","A"},{"password","12345678"}});assert(s.status==409&&n.saves==3);
  s.call("/missing",HTTP_GET);assert(s.status==404&&s.sends==1);

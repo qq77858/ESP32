@@ -26,3 +26,5 @@ g++ -std=c++11 -Wall -Wextra -Werror -I"$project/tests/rc3-security-independent/
 "$work/independent-security-fixture"
 g++ -std=c++11 -Wall -Wextra -Werror -pedantic -I"$source" "$project/tests/tx_power_policy_test.cpp" -o "$work/tx-power-test"
 "$work/tx-power-test"
+g++ -std=c++11 -Wall -Wextra -Werror -pedantic -I "$source" "$project/tests/reconnect_policy_test.cpp" -o "$work/reconnect-policy-test"
+"$work/reconnect-policy-test"

@@ -1,0 +1,90 @@
+{
+  "status": "CHECKS_PASSED_WITH_EXPLICIT_UNTESTED_SCOPE",
+  "checks": [
+    {
+      "check": "synthetic_parser_selftest",
+      "status": "PASS",
+      "details": {
+        "synthetic_positive": 3,
+        "synthetic_negative": 10,
+        "scope": "host parser self-tests only; no firmware executable/tested"
+      }
+    },
+    {
+      "check": "static_source_contracts",
+      "status": "PASS",
+      "details": {
+        "napt_api_mentioned": true,
+        "napt_build_gate_mentioned": true,
+        "source_files": 15,
+        "management_routes_checked": 12
+      }
+    },
+    {
+      "check": "baseline_partition_csv",
+      "status": "NOT_RUN",
+      "reason": "input absent",
+      "required": false
+    },
+    {
+      "check": "actual_partition_binary",
+      "status": "PASS",
+      "details": {
+        "entry_count": 6,
+        "ota_slot_bytes": 1310720,
+        "partition_md5": "verified"
+      }
+    },
+    {
+      "check": "actual_ota_image",
+      "status": "PASS",
+      "details": {
+        "image_bytes": 982368,
+        "segments": 5,
+        "chip": "esp32s3",
+        "checksum": "verified",
+        "appended_sha256": "verified"
+      }
+    },
+    {
+      "check": "actual_factory_layout",
+      "status": "PASS",
+      "details": {
+        "factory_bytes": 1047904,
+        "bootloader": {
+          "image_bytes": 18928,
+          "segments": 4,
+          "chip": "esp32s3",
+          "checksum": "verified",
+          "appended_sha256": "verified"
+        },
+        "partitions": {
+          "entry_count": 6,
+          "ota_slot_bytes": 1310720,
+          "partition_md5": "verified"
+        },
+        "app_offset": "0x10000"
+      }
+    },
+    {
+      "check": "native_esp32_compile",
+      "status": "NOT_RUN",
+      "reason": "run the actual Arduino CLI build and retain compiler logs separately"
+    },
+    {
+      "check": "esp32_wifi_napt",
+      "status": "NOT_RUN",
+      "reason": "requires physical ESP32-S3 plus controlled AP/client"
+    },
+    {
+      "check": "esp32_web_ota",
+      "status": "NOT_RUN",
+      "reason": "requires controlled device and power-cycle tests"
+    },
+    {
+      "check": "browser_rendering",
+      "status": "NOT_RUN",
+      "reason": "requires actual firmware UI/browser test"
+    }
+  ]
+}

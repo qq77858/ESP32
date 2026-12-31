@@ -35,13 +35,18 @@ resetElements();
 const $=id=>{assert(elements.has(id),'Missing HTML id '+id);return elements.get(id);};
 const malicious='<img src=x onerror=alert(1)>';
 const normal={ap:true,apSsid:'repeater',apIp:'192.168.4.1',apClients:2,lan:true,ssid:malicious,ip:'192.168.0.17',gateway:'192.168.0.1',dns:'192.168.0.1',rssi:-60,naptAvailable:true,naptActive:true,subnetConflict:false,lastError:'',dnsReady:true,leaseRenewRequired:true,storageReady:true,txPowerRequestedDbm:null,txPowerDbm:20,txPowerError:''};
-let live=normal,requests=[],scans=0,throwStatus=false,lastXhr,passwordMode='ok',reloadCount=0;
+let live=normal,requests=[],scans=0,throwStatus=false,lastXhr,passwordMode='ok',reloadCount=0,connectMode='ok';
+let scanResponses=[];
+const scanFixture={scanning:false,queued:false,networks:[{ssid:malicious,secure:true,rssi:-50,channel:6},{ssid:'unknown-open',secure:false,rssi:-65,channel:9}],error:''};
 let clientsFixture={available:true,ipAvailable:true,count:2,clients:[{mac:"11:22:33:44:55:66",ip:"192.168.4.8",rssi:-54},{mac:"aa:bb:cc:dd:ee:ff",ip:null,rssi:null}],error:""};
-const document={getElementById:$,createElement:tag=>new El(tag),querySelectorAll:q=>q==='button[data-panel]'?tabs:[]};
+function networkButtons(el){return [...(el.tag==='button'&&el.dataset.networkAction? [el]:[]),...el.children.flatMap(c=>networkButtons(c))];}
+const document={getElementById:$,createElement:tag=>new El(tag),querySelectorAll:q=>q==='button[data-panel]'?tabs:q==='button[data-network-action]'?[...networkButtons($('profileList')),...networkButtons($('scanList'))]:[]};
 const mockFetch=async(path,opts)=>{
   const body=opts.body?Object.fromEntries(opts.body.entries()):null;
   requests.push({path,headers:opts.headers,method:opts.method,body});
   if(path==='/api/status'&&throwStatus)throw Error('network down');
+  if(path==='/api/profiles/connect'&&connectMode==='missing')return {ok:false,status:409,json:async()=>({ok:false,error:'profile_not_found'})};
+  if(path==='/api/profiles/connect'&&connectMode==='rate')return {ok:false,status:429,json:async()=>({ok:false,error:'rate_limited'})};
   if(path==='/api/admin-password'){
     if(passwordMode==='transport-lost')throw Error('unknown delivery result');
     if(passwordMode==='forbidden')return {ok:false,status:403,json:async()=>({ok:false,error:'rejected'})};
@@ -52,7 +57,7 @@ const mockFetch=async(path,opts)=>{
   if(path==='/api/status')data=live;
   if(path==='/api/clients')data=clientsFixture;
   if(path==='/api/profiles'&&opts.method==='GET')data={profiles:[{ssid:malicious}]};
-  if(path==='/api/scan'){scans++;data={scanning:false,networks:[{ssid:malicious,secure:true,rssi:-50,channel:6}]};}
+  if(path==='/api/scan'){scans++;data=scanResponses.shift()||scanFixture;}
   return {ok:true,status:200,json:async()=>data};
 };
 class MockFormData {
@@ -69,8 +74,15 @@ let ctx=newPage();
 const flush=()=>new Promise(res=>setImmediate(res));
 (async()=>{
   await flush();await flush();
-  assert.equal($('connectionStatus').textContent,'设备已连接');
+  assert.equal($('connectionStatus').textContent,'管理已连接');
   assert.equal($('lanSsid').textContent,malicious);
+  const currentRow=$('profileList').children[0];
+  const currentButton=currentRow.children[1].children[0];
+  assert.equal(currentButton.textContent,'已连接');assert.equal(currentButton.disabled,true);
+  const reqBeforeCurrent=requests.length;await currentButton.event('click');assert.equal(requests.length,reqBeforeCurrent);
+  vm.runInContext('setBusy(true);setBusy(false)',ctx);assert.equal(currentButton.disabled,true);
+  await vm.runInContext('refreshStatus()',ctx);
+  assert.equal($('profileList').children[0],currentRow,'unchanged status polling must preserve current DOM');
   assert.equal($('natState').textContent,'已启用');
   assert.equal($('clients').textContent,'2 台');
   assert.match($('dnsReady').textContent,/已配置并校验/);
@@ -116,11 +128,55 @@ const flush=()=>new Promise(res=>setImmediate(res));
   live={...normal,subnetConflict:true,naptActive:false};
   await vm.runInContext('refreshStatus()',ctx);
   assert.equal($('natState').textContent,'未启用');
+  live={...normal,lan:false,ssid:'',naptActive:false,lastError:'upstream_connection_timeout',connectionState:'retry_wait',connectingSsid:'home-wifi',retryInMs:1600};
+  await vm.runInContext('refreshStatus()',ctx);
+  assert.equal($('lanState').textContent,'等待重连');
+  assert.match($('wifiUpstreamStatus').textContent,/home-wifi.*2 秒后再试/);
+  assert.match($('networkError').textContent,/连接超时/);
+  live={...live,lastError:'connecting',connectionState:'connecting'};
+  await vm.runInContext('refreshStatus()',ctx);
+  assert.equal($('lanState').textContent,'连接中');
+  assert.match($('wifiUpstreamStatus').textContent,/正在连接.*home-wifi/);
+  live={...live,connectionState:'scan_wait'};
+  await vm.runInContext('refreshStatus()',ctx);
+  assert.equal($('lanState').textContent,'扫描中');
+  assert.match($('wifiUpstreamStatus').textContent,/扫描结束后将继续自动连接/);
   throwStatus=true;await vm.runInContext('refreshStatus()',ctx);
   assert.equal($('natState').textContent,'状态未知');assert.equal($('lanState').textContent,'状态未知');throwStatus=false;
-  await $('scan').event('click');assert.equal(scans,1);assert.equal(requests.find(r=>r.path==='/api/scan').headers['X-CSRF-Token'],'sessionToken');
+  // Queued request and legacy network_busy are polled without a sticky raw error banner.
+  scanResponses=[{scanning:true,queued:true,networks:[],error:''},{scanning:false,networks:[],error:'network_busy'},scanFixture];
+  const scanPromise=$('scan').event('click');await flush();
+  assert.equal($('scan').disabled,true);assert.match($('scanStatus').textContent,/排队/);
+  await scanPromise;assert.equal(scans,3);assert.equal(requests.find(r=>r.path==='/api/scan').headers['X-CSRF-Token'],'sessionToken');
+  assert.equal($('scan').disabled,false);assert.match($('scanStatus').textContent,/扫描结束/);
+  assert.doesNotMatch($('notice').textContent,/network_busy/);
   const scanItem=$('scanList').children[0];assert.equal(scanItem.children[0].children[0].textContent,malicious);
-  await scanItem.children[1].event('click');assert.equal($('profileSsid').value,malicious);
+  const selects=()=>requests.filter(r=>r.path==='/api/profiles/connect');
+  const profilesSaved=()=>requests.filter(r=>r.path==='/api/profiles'&&r.method==='POST');
+  const beforeSelect=selects().length;
+  assert.equal(scanItem.children[1].textContent,'连接');
+  await scanItem.children[1].event('click');
+  assert.equal(selects().length,beforeSelect+1);assert.deepEqual(selects().at(-1).body,{ssid:malicious});assert.equal(selects().at(-1).headers['X-CSRF-Token'],'sessionToken');
+  assert.equal(profilesSaved().length,0);assert.equal($('profilePass').value,'');
+  assert.match($('notice').textContent,/已请求连接/);
+  await flush();await flush();
+  // Saved-row connection command also sends only SSID, never replaces password.
+  const savedConnect=$('profileList').children[0].children[1].children[0];
+  await savedConnect.event('click');assert.equal(selects().length,beforeSelect+2);assert.deepEqual(selects().at(-1).body,{ssid:malicious});
+  connectMode='missing';await savedConnect.event('click');assert.match($('notice').textContent,/不在保存列表/);
+  connectMode='rate';await savedConnect.event('click');assert.match($('notice').textContent,/请求过于频繁/);
+  connectMode='ok';await flush();await flush();
+  // Unknown/open network only prefills form; no automatic send or credential replacement.
+  const unknown=$('scanList').children[1];assert.equal(unknown.children[1].textContent,'使用');
+  const countBeforeUnknown=requests.length;await unknown.children[1].event('click');
+  assert.equal(requests.length,countBeforeUnknown);assert.equal($('profileSsid').value,'unknown-open');assert.equal($('openNetwork').checked,true);
+  $('openNetwork').checked=false;await $('openNetwork').event('change');
+  scanResponses=[{scanning:false,queued:false,networks:[],error:'scan_failed'}];
+  await $('scan').event('click');assert.match($('scanStatus').textContent,/扫描未完成.*上次扫描结果/);
+  assert.doesNotMatch($('notice').textContent,/scan_failed/);
+  await $('scan').event('click');assert.match($('scanStatus').textContent,/扫描结束/);
+  assert.doesNotMatch($('scanStatus').textContent,/上次扫描结果|scan_failed/);
+
   $('profileSsid').value='上级WiFi';$('profilePass').value='short';await $('profileForm').event('submit');
   assert(!requests.some(r=>r.path==='/api/profiles'&&r.method==='POST'));
   $('profilePass').value='12345678';await $('profileForm').event('submit');
@@ -166,5 +222,5 @@ const flush=()=>new Promise(res=>setImmediate(res));
   ctx=newPage();await flush();await flush();passwordMode='storage';
   fill('old_dummy','new_dummy','new_dummy');await $('adminForm').event('submit');
   assert.match($('reauthMessage').textContent,/暂未确认密码保存/);assert.equal(vm.runInContext('state.token',ctx),'');
-  console.log('PASS gzip-decoded web UI VM: live status, DHCP/DNS/NVS flags, real client records and unavailable IP, NAT unavailable/conflict/offline, power limits/status, admin password form/reauth/unknown outcome, text-only SSID, scan guard, form validation, authenticated POST, firmware size/field/token, OTA progress/uncertainty');
+  console.log('PASS gzip-decoded web UI VM: live status, DHCP/DNS/NVS flags, real client records and unavailable IP, NAT unavailable/conflict/offline, power limits/status, admin password form/reauth/unknown outcome, text-only SSID, queued scan/busy recovery, saved credential-only connect, unknown scan no mutation, error/retry status, form validation, authenticated POST, firmware size/field/token, OTA progress/uncertainty');
 })().catch(e=>{console.error(e);process.exitCode=1;});

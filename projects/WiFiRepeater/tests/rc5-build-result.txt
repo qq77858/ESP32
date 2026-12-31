@@ -1,0 +1,13 @@
+esp32:esp32 3.1.3     4.0.0  esp32
+esptool.py v4.8.1
+FQBN: esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashSize=4M,FlashMode=dio,PSRAM=disabled,PartitionScheme=default,DebugLevel=none
+Sketch uses 982256 bytes (74%) of program storage space. Maximum is 1310720 bytes.
+Global variables use 46204 bytes (14%) of dynamic memory, leaving 281476 bytes for local variables. Maximum is 327680 bytes.
+Original image header {'magic': 233, 'segments': 5, 'flash_mode': 2, 'flash_size_speed': 47, 'chip_id': 9, 'min_rev_legacy': 0, 'min_rev': 0, 'max_rev': 65535, 'hash_appended': 1}
+Candidate image header {'magic': 233, 'segments': 5, 'flash_mode': 2, 'flash_size_speed': 47, 'chip_id': 9, 'min_rev_legacy': 0, 'min_rev': 0, 'max_rev': 65535, 'hash_appended': 1}
+Original partition table exactly matches: SHA-256 148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1
+Original boot_app0 contents exactly match
+OTA byte count: 982368 / 1310720, remaining 328352
+Static compatibility only; physical boot/OTA on original v1.2.0 not verified.
+f1eb804ec36489c78a43675d297c1bc81a53356f684edb99cdc518ac8fe981eb  WiFiRepeater-v1.0.0-rc5-OTA.bin
+5a120211b75f6eaeff63f9f4cf61d59f15afbdee0b15df57d8778bebc92cfba9  WiFiRepeater-v1.0.0-rc5-factory.bin
